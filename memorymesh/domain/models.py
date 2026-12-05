@@ -411,7 +411,7 @@ class Episode(BaseModel):
     authority_tier: AuthorityTier = AuthorityTier.T2_OWNER_OR_EXEC
     t_ref: UTCDateTime = Field(default_factory=_utc_now)
     channel_auth: str = "verified"
-    structured_hints: dict[str, Any] | None = None
+    structured_hints: list[dict[str, Any]] | dict[str, Any] | None = None
     context_frame: ContextFrame | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
