@@ -1,0 +1,151 @@
+# Default MemoryMesh Declarative Predicate Pack
+# Covers executive/personal assistant state and server/engineering operations
+# without hardcoding scenario entities or values in the engine.
+
+predicates:
+  runs_runtime:
+    description: Software runtime or language version active on a host or service.
+    value_type: VERSION
+    cardinality: ONE
+    default_half_life_days: 365
+
+  uses_library:
+    description: Package or library dependency consumed by a host, service, or release.
+    value_type: ENTITY
+    cardinality: MANY
+
+  requires_runtime:
+    description: Runtime version constraint required by a library, service, or artifact.
+    value_type: VERSION
+    cardinality: MANY
+
+  uses_jwt_alg:
+    description: Cryptographic signing algorithm enforced for authentication tokens.
+    value_type: ENUM
+    cardinality: ONE
+    enum_values: ["RS256", "ES256", "EdDSA", "HS256", "NONE"]
+
+  token_ttl_seconds:
+    description: Authentication or session token validity duration.
+    value_type: DURATION
+    cardinality: ONE
+    unit_family: time
+    canonical_unit: seconds
+
+  rate_limit_rps:
+    description: Configured API or gateway throughput limit in requests per second.
+    value_type: NUMBER
+    cardinality: ONE
+    unit_family: rate
+    canonical_unit: 1/s
+    allow_partial_modify: true
+
+  dietary_preference:
+    description: Personal dietary restriction or eating preference within a scope.
+    value_type: STRING
+    cardinality: ONE
+    default_half_life_days: 730
+
+  meeting_schedule:
+    description: Scheduled calendar meeting or dinner with time, location, and participants.
+    value_type: STRUCT
+    cardinality: ONE
+    allow_partial_modify: true
+
+  flight_arrival_time:
+    description: Scheduled or updated arrival timestamp for a travel leg.
+    value_type: STRING
+    cardinality: ONE
+
+  travel_itinerary_status:
+    description: Operational status of a flight or travel itinerary leg.
+    value_type: ENUM
+    cardinality: ONE
+    enum_values: ["SCHEDULED", "DELAYED", "REBOOKED", "CANCELLED", "COMPLETED", "AT_RISK"]
+
+  release_cleared:
+    description: Readiness gate indicating whether a release checklist or deployment is cleared.
+    value_type: BOOL
+    cardinality: ONE
+
+  compliance_status:
+    description: Regulatory or policy compliance state of a service or data store.
+    value_type: ENUM
+    cardinality: ONE
+    enum_values: ["COMPLIANT", "NON_COMPLIANT", "PENDING_REVIEW", "EXEMPT"]
+
+  log_retention_days:
+    description: Policy retention window for operational or audit logs.
+    value_type: DURATION
+    cardinality: ONE
+    unit_family: time
+    canonical_unit: days
+
+  lives_in:
+    description: Primary residential city or location of a person.
+    value_type: ENTITY
+    cardinality: ONE
+    default_half_life_days: 1095
+
+  works_at:
+    description: Primary organization or employer affiliation of a person.
+    value_type: ENTITY
+    cardinality: ONE
+    default_half_life_days: 730
+
+  depends_on:
+    description: Directed operational or logical dependency between plans, services, or claims.
+    value_type: ENTITY
+    cardinality: MANY
+
+constraints:
+  - name: client_runtime_compat
+    description: >
+      Detects incompatibility when an entity runs a runtime version that violates
+      the runtime constraint of a library it uses.
+    kind: version_compat
+    predicates: ["runs_runtime", "uses_library", "requires_runtime"]
+    severity: ERROR
+    message_template: >
+      Runtime {runtime_version} violates library {library} requirement ({constraint}).
+    condition:
+      host_runtime_predicate: runs_runtime
+      dependency_predicate: uses_library
+      requirement_predicate: requires_runtime
+      match_mode: semver_satisfies
+
+  - name: flight_dinner_window
+    description: >
+      Detects scheduling conflicts when a flight arrival leaves insufficient buffer
+      before a dependent meeting or dinner event.
+    kind: temporal_window
+    predicates: ["flight_arrival_time", "meeting_schedule"]
+    severity: ERROR
+    message_template: >
+      Arrival at {arrival_time} leaves less than {min_buffer_minutes}m before {event}.
+    condition:
+      arrival_predicate: flight_arrival_time
+      event_predicate: meeting_schedule
+      min_buffer_minutes: 45
+      same_day_context: true
+
+rules:
+  - name: transitive_depends_on
+    description: >
+      Transitive dependency closure: if A depends_on B and B depends_on C,
+      then A transitively depends_on C.
+    head_predicate: depends_on
+    body_predicates: ["depends_on", "depends_on"]
+    transitive: true
+    max_hops: 6
+    propagation_weight: 1.0
+
+  - name: dependency_library_closure
+    description: >
+      If entity A depends_on service B and service B uses_library L,
+      propagate dependency awareness from A to L.
+    head_predicate: depends_on
+    body_predicates: ["depends_on", "uses_library"]
+    transitive: false
+    max_hops: 4
+    propagation_weight: 0.9
