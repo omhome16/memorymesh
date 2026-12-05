@@ -1109,8 +1109,32 @@ class EpistemicRetriever:
         """Optionally invoke LLMRouter strictly on assert_visible-verified claims."""
         if self.llm_router is None or not ranked:
             return None
-        beliefs = [rc.claim.model_dump(mode="json") for rc in ranked]
-        certs = [rc.certificate.model_dump(mode="json") for rc in ranked]
+        top_ranked = ranked[:5]
+        beliefs = [
+            {
+                "claim_id": rc.claim.claim_id,
+                "predicate": rc.claim.predicate,
+                "value": rc.claim.object_value,
+                "text": rc.claim.surface_text,
+                "status": rc.claim.status.value,
+                "frame": rc.claim.context_frame.dimensions,
+                "valid_from": rc.claim.t_valid_start.isoformat(),
+                "valid_to": rc.claim.t_valid_end.isoformat() if rc.claim.t_valid_end else None,
+                "prob": round(rc.claim.opinion.projected_probability, 3),
+                "source": rc.claim.primary_source_id,
+            }
+            for rc in top_ranked
+        ]
+        certs = [
+            {
+                "claim_id": rc.certificate.claim_id,
+                "time_ok": rc.certificate.temporal_constraints_ok,
+                "frame_ok": rc.certificate.context_constraints_ok,
+                "auth_ok": rc.certificate.source_authorized,
+                "conflicts": rc.certificate.unresolved_conflicts,
+            }
+            for rc in top_ranked
+        ]
         try:
             return self.llm_router.synthesize_answer(
                 spec.query_text,

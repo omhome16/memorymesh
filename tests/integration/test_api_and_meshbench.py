@@ -11,12 +11,25 @@ from fastapi.testclient import TestClient
 from apps.api.main import create_app
 from apps.mcp_server.server import create_mcp_server
 from benchmarks.meshbench.runner import run_meshbench_suite
+from memorymesh.config import Settings
 from memorymesh.domain.models import AuthorityTier
-from memorymesh.providers.llm_router import ExtractedProposition
+from memorymesh.providers.llm_router import ExtractedProposition, LLMRouter
+
+
+def _create_offline_app():
+    app = create_app(use_memory_store=True)
+    offline_router = LLMRouter(
+        settings=Settings(_env_file=None, groq_api_key="", gemini_api_key="", llm_cache_mode="live")
+    )
+    app.state.engine.llm_router = offline_router
+    app.state.engine.er.llm_router = offline_router
+    app.state.engine.classifier.llm_router = offline_router
+    app.state.engine.retriever.llm_router = offline_router
+    return app
 
 
 def test_api_runs_14_event_companion_scenario_and_verifies_ledger() -> None:
-    app = create_app(use_memory_store=True)
+    app = _create_offline_app()
     client = TestClient(app)
 
     health = client.get("/v1/health")
@@ -128,7 +141,7 @@ def test_api_runs_14_event_companion_scenario_and_verifies_ledger() -> None:
 
 
 def test_api_step_playback_tamper_retraction_and_sse() -> None:
-    app = create_app(use_memory_store=True)
+    app = _create_offline_app()
     client = TestClient(app)
 
     # Incremental step playback: step 0 with reset=true, step 1 with reset=false

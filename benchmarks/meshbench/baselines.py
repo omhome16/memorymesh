@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from benchmarks.meshbench.generator import BenchmarkEvent, BenchmarkQuery, BenchmarkScenario
 from memorymesh.axiom.calculus import PolicyConfig
+from memorymesh.config import Settings
 from memorymesh.domain.models import (
     ActionType,
     AuthorityTier,
@@ -24,6 +25,7 @@ from memorymesh.domain.models import (
 )
 from memorymesh.domain.registry import PredicateRegistry
 from memorymesh.engine import MemoryMeshEngine
+from memorymesh.providers.llm_router import LLMRouter
 from memorymesh.providers.local_ml import LocalMLProvider, _fallback_embed_single
 from memorymesh.storage.memory_store import InMemoryStore
 
@@ -329,6 +331,15 @@ def _make_memorymesh_engine(system_name: str) -> MemoryMeshEngine:
     reg = _default_registry()
     store: InMemoryStore = _NonFunctionalMemoryStore() if system_name == "no_context_frames" else InMemoryStore()
     local_ml = LocalMLProvider(use_fallback=True)
+    # Keep MeshBench deterministic and API-free even when .env defines cloud keys.
+    offline_router = LLMRouter(
+        settings=Settings(
+            _env_file=None,
+            groq_api_key="",
+            gemini_api_key="",
+            llm_cache_mode="live",
+        )
+    )
 
     if system_name == "no_subjective_logic":
         policy = PolicyConfig(
@@ -344,7 +355,13 @@ def _make_memorymesh_engine(system_name: str) -> MemoryMeshEngine:
             u_max=1.0,
             k_min=0.0,
         )
-        return MemoryMeshEngine(store=store, registry=reg, local_ml=local_ml, policy=policy)
+        return MemoryMeshEngine(
+            store=store,
+            registry=reg,
+            local_ml=local_ml,
+            llm_router=offline_router,
+            policy=policy,
+        )
 
     if system_name == "always_accept_newest":
         policy = PolicyConfig(
@@ -360,12 +377,29 @@ def _make_memorymesh_engine(system_name: str) -> MemoryMeshEngine:
             u_max=1.0,
             k_min=0.0,
         )
-        return MemoryMeshEngine(store=store, registry=reg, local_ml=local_ml, policy=policy)
+        return MemoryMeshEngine(
+            store=store,
+            registry=reg,
+            local_ml=local_ml,
+            llm_router=offline_router,
+            policy=policy,
+        )
 
     if system_name == "no_jtms":
-        return MemoryMeshEngine(store=store, registry=reg, local_ml=local_ml, jtms_max_depth=0)
+        return MemoryMeshEngine(
+            store=store,
+            registry=reg,
+            local_ml=local_ml,
+            llm_router=offline_router,
+            jtms_max_depth=0,
+        )
 
-    return MemoryMeshEngine(store=store, registry=reg, local_ml=local_ml)
+    return MemoryMeshEngine(
+        store=store,
+        registry=reg,
+        local_ml=local_ml,
+        llm_router=offline_router,
+    )
 
 
 def _active_slot_map_from_engine(engine: MemoryMeshEngine) -> dict[tuple[str, str, str], list[str]]:

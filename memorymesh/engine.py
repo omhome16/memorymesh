@@ -252,10 +252,16 @@ class MemoryMeshEngine:
     def _extract_raw_propositions(self, ep: Episode) -> list[dict[str, Any]]:
         hints = ep.structured_hints
         if hints is None:
+            known_preds = [
+                spec.name for spec in self.registry.all_predicates() if not spec.provisional
+            ]
+            merged_hints: dict[str, Any] = dict(ep.metadata or {})
+            if known_preds and "known_predicates" not in merged_hints:
+                merged_hints["known_predicates"] = known_preds
             extracted: list[ExtractedProposition] = self.llm_router.extract_propositions(
                 ep.payload,
                 t_ref=ep.t_ref.isoformat(),
-                hints=ep.metadata or None,
+                hints=merged_hints or None,
             )
             return [prop.model_dump() for prop in extracted]
         if isinstance(hints, dict):

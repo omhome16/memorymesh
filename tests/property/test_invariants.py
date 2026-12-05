@@ -9,6 +9,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from memorymesh.chronos.intervals import TimeInterval, intervals_overlap
+from memorymesh.config import Settings
 from memorymesh.domain.models import (
     AuthorityTier,
     ClaimStatus,
@@ -20,12 +21,16 @@ from memorymesh.domain.models import (
 from memorymesh.domain.registry import PredicateRegistry
 from memorymesh.engine import MemoryMeshEngine
 from memorymesh.frames.lattice import frames_overlap
+from memorymesh.providers.llm_router import LLMRouter
 from memorymesh.storage.memory_store import InMemoryStore
 
 
 def _new_engine() -> MemoryMeshEngine:
     reg = PredicateRegistry.from_yaml(Path("predicates/default_companion.yaml"))
-    return MemoryMeshEngine(store=InMemoryStore(), registry=reg)
+    offline_router = LLMRouter(
+        settings=Settings(_env_file=None, groq_api_key="", gemini_api_key="", llm_cache_mode="live")
+    )
+    return MemoryMeshEngine(store=InMemoryStore(), registry=reg, llm_router=offline_router)
 
 
 @given(

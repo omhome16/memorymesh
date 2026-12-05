@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from memorymesh.config import Settings
 from memorymesh.domain.models import (
     ActionType,
     AuthorityTier,
@@ -20,7 +21,7 @@ from memorymesh.domain.models import (
     RelationLabel,
 )
 from memorymesh.domain.registry import PredicateRegistry
-from memorymesh.providers.llm_router import AdjudicationResult
+from memorymesh.providers.llm_router import AdjudicationResult, LLMRouter
 from memorymesh.providers.local_ml import LocalMLProvider
 from memorymesh.storage.memory_store import InMemoryStore
 from memorymesh.veritas.candidate_discovery import CandidateDiscoverer
@@ -63,7 +64,10 @@ def _ep(
 def _new_engine() -> MemoryMeshEngine:
     """Build a deterministic in-memory MemoryMeshEngine wired to the default companion YAML."""
     reg = PredicateRegistry.from_yaml(Path("predicates/default_companion.yaml"))
-    return MemoryMeshEngine(store=InMemoryStore(), registry=reg)
+    offline_router = LLMRouter(
+        settings=Settings(_env_file=None, groq_api_key="", gemini_api_key="", llm_cache_mode="live")
+    )
+    return MemoryMeshEngine(store=InMemoryStore(), registry=reg, llm_router=offline_router)
 
 
 def test_full_ingestion_lifecycle_and_unseen_predicate() -> None:
