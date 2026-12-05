@@ -5,7 +5,7 @@ import { MultiDirectedGraph } from "graphology";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma, { DEFAULT_STYLES } from "sigma";
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
-import { getStatusMeta } from "@/lib/epistemic";
+import { formatClaimValue, getStatusMeta } from "@/lib/epistemic";
 import type { ClaimStatus, GraphEdge, GraphNode } from "@/lib/types";
 
 interface EpistemicGraphSigmaInnerProps {
@@ -35,14 +35,14 @@ interface EdgeAttrs {
 }
 
 const EDGE_COLOR_MAP: Record<string, string> = {
-  DEPENDS_ON: "#38bdf8",
-  INVALIDATES: "#f59e0b",
-  REINSTATES: "#2dd4bf",
-  SUPERSEDES: "#64748b",
-  SUPERSEDES_HIST: "#475569",
-  MODIFIES: "#60a5fa",
-  CONTRADICTS: "#fb7185",
-  RETRACTED_BY: "#ef4444",
+  DEPENDS_ON: "#93C5FD",
+  INVALIDATES: "#F59E0B",
+  REINSTATES: "#0F766E",
+  SUPERSEDES: "#CBD5E1",
+  SUPERSEDES_HIST: "#E2E8F0",
+  MODIFIES: "#60A5FA",
+  CONTRADICTS: "#E11D48",
+  RETRACTED_BY: "#DC2626",
 };
 
 function canCreateWebGL2(): boolean {
@@ -67,13 +67,13 @@ function buildLayoutGraph(nodes: GraphNode[], edges: GraphEdge[]) {
     const shortObj =
       node.object_value === null || node.object_value === undefined
         ? ""
-        : String(node.object_value);
-    const label = `${node.predicate}${shortObj ? `: ${shortObj}` : ""}`.slice(0, 36);
+        : formatClaimValue(node.object_value);
+    const label = `${node.predicate.replace(/_/g, " ")}${shortObj ? `: ${shortObj}` : ""}`.slice(0, 34);
 
     graph.addNode(node.claim_id, {
       x: Math.cos(angle) * radius + (idx % 3) * 0.25,
       y: Math.sin(angle) * radius + ((idx + 1) % 3) * 0.25,
-      size: 6 + prob * 11,
+      size: 4 + prob * 4.5,
       color: meta.color,
       label,
       status: node.status,
@@ -91,8 +91,8 @@ function buildLayoutGraph(nodes: GraphNode[], edges: GraphEdge[]) {
       return;
     }
     graph.addEdgeWithKey(key, edge.src_id, edge.dst_id, {
-      color: EDGE_COLOR_MAP[edge.edge_type] ?? "#475569",
-      size: edge.edge_type === "CONTRADICTS" || edge.edge_type === "INVALIDATES" ? 2.2 : 1.3,
+      color: EDGE_COLOR_MAP[edge.edge_type] ?? "#CBD5E1",
+      size: edge.edge_type === "CONTRADICTS" || edge.edge_type === "INVALIDATES" ? 2 : 1.2,
       label: edge.edge_type,
       edgeType: edge.edge_type,
     });
@@ -101,10 +101,10 @@ function buildLayoutGraph(nodes: GraphNode[], edges: GraphEdge[]) {
   if (graph.order > 2) {
     try {
       forceAtlas2.assign(graph, {
-        iterations: 80,
+        iterations: 110,
         settings: {
-          gravity: 1.2,
-          scalingRatio: 4.5,
+          gravity: 0.7,
+          scalingRatio: 11,
           barnesHutOptimize: graph.order > 40,
           slowDown: 2,
         },
@@ -175,24 +175,24 @@ export function EpistemicGraphSigmaInner({
           allowInvalidContainer: true,
           renderLabels: true,
           renderEdgeLabels: false,
-          labelRenderedSizeThreshold: 4,
-          labelDensity: 0.85,
-          minCameraRatio: 0.2,
+          labelRenderedSizeThreshold: 9,
+          labelDensity: 0.45,
+          minCameraRatio: 0.25,
           maxCameraRatio: 4,
         },
         styles: {
           nodes: {
             ...DEFAULT_STYLES.nodes,
-            labelColor: "#e2e8f0",
-            backdropColor: "#0c1320",
-            backdropBorderColor: "#334155",
+            labelColor: "#14171C",
+            backdropColor: "#FFFFFF",
+            backdropBorderColor: "#E5E7EB",
             backdropBorderWidth: 1,
-            backdropPadding: 5,
+            backdropPadding: 4,
             backdropCornerRadius: 4,
           },
           edges: {
             ...DEFAULT_STYLES.edges,
-            labelColor: "#94a3b8",
+            labelColor: "#5B616E",
           },
         },
         nodeReducer: (key, data, attrs) => {
@@ -203,10 +203,10 @@ export function EpistemicGraphSigmaInner({
 
           return {
             ...data,
-            color: isSelected ? "#ffffff" : attrs.color,
+            color: isSelected ? "#1D4ED8" : attrs.color,
             size: isSelected ? attrs.size + 4 : attrs.size,
-            opacity: dimByView ? 0.28 : isHighlighted ? 1 : 0.3,
-            labelColor: isSelected ? "#22d3ee" : "#e2e8f0",
+            opacity: dimByView ? 0.25 : isHighlighted ? 1 : 0.3,
+            labelColor: isSelected ? "#1D4ED8" : "#14171C",
             labelVisibility: isSelected ? "visible" : "auto",
             zIndex: isSelected ? 10 : attrs.visibleAtView ? 2 : 0,
             cursor: "pointer",
@@ -217,7 +217,7 @@ export function EpistemicGraphSigmaInner({
             ...data,
             color: attrs.color,
             size: attrs.size,
-            opacity: 0.72,
+            opacity: 0.78,
           };
         },
       });
@@ -246,7 +246,6 @@ export function EpistemicGraphSigmaInner({
     };
   }, [layoutData, nodes.length]);
 
-  // Trigger fast visual refresh when selection or highlight changes without rebuilding Sigma instance
   useEffect(() => {
     if (sigmaRef.current) {
       sigmaRef.current.refresh();
@@ -277,7 +276,6 @@ export function EpistemicGraphSigmaInner({
     void cam.reset({ duration: 220 });
   }
 
-  // Compute SVG fallback viewport projection
   const svgProjection = useMemo(() => {
     const pts = layoutData.positionedNodes;
     if (pts.length === 0) {
@@ -305,19 +303,18 @@ export function EpistemicGraphSigmaInner({
   }, [layoutData.positionedNodes]);
 
   return (
-    <div className="relative h-full w-full min-h-[380px] overflow-hidden rounded-xl border border-slate-800/90 bg-[#060a11]">
+    <div className="relative h-full w-full min-h-[480px] overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#FAFBFD]">
       {nodes.length === 0 ? (
-        <div className="flex h-full min-h-[380px] items-center justify-center p-6 text-center text-xs text-slate-400">
-          No epistemic claims in the current graph view. Load a scenario or ingest an observation to
-          visualize the belief network.
+        <div className="flex h-full min-h-[480px] items-center justify-center p-8 text-center text-sm text-[#5B616E]">
+          No beliefs in this view yet. Load the companion demo or add an observation to explore relationships.
         </div>
       ) : useSvgFallback ? (
-        <div className="relative h-full w-full min-h-[380px]">
+        <div className="relative h-full w-full min-h-[480px]">
           <svg
             viewBox="0 0 800 440"
             className="h-full w-full select-none"
             role="img"
-            aria-label="Epistemic Graph Fallback View"
+            aria-label="Epistemic Graph View"
           >
             <g transform={`translate(${400 * (1 - svgZoom)}, ${220 * (1 - svgZoom)}) scale(${svgZoom})`}>
               {layoutData.positionedEdges.map((edge) => {
@@ -325,17 +322,16 @@ export function EpistemicGraphSigmaInner({
                 const t = svgProjection.map.get(edge.dst);
                 if (!s || !t) return null;
                 return (
-                  <g key={edge.id}>
-                    <line
-                      x1={s.cx}
-                      y1={s.cy}
-                      x2={t.cx}
-                      y2={t.cy}
-                      stroke={edge.color}
-                      strokeOpacity={0.65}
-                      strokeWidth={edge.size}
-                    />
-                  </g>
+                  <line
+                    key={edge.id}
+                    x1={s.cx}
+                    y1={s.cy}
+                    x2={t.cx}
+                    y2={t.cy}
+                    stroke={edge.color}
+                    strokeOpacity={0.75}
+                    strokeWidth={edge.size}
+                  />
                 );
               })}
 
@@ -343,7 +339,7 @@ export function EpistemicGraphSigmaInner({
                 const pt = svgProjection.map.get(node.id);
                 if (!pt) return null;
                 const isSelected = selectedClaimId === node.id;
-                const r = Math.max(7, node.size * 1.15);
+                const r = Math.max(5.5, node.size * 0.95);
                 return (
                   <g
                     key={node.id}
@@ -354,9 +350,9 @@ export function EpistemicGraphSigmaInner({
                       <circle
                         cx={pt.cx}
                         cy={pt.cy}
-                        r={r + 5}
+                        r={r + 4.5}
                         fill="none"
-                        stroke="#22d3ee"
+                        stroke="#1D4ED8"
                         strokeWidth={2}
                       />
                     ) : null}
@@ -364,40 +360,40 @@ export function EpistemicGraphSigmaInner({
                       cx={pt.cx}
                       cy={pt.cy}
                       r={r}
-                      fill={node.color}
-                      fillOpacity={node.visibleAtView ? 0.92 : 0.3}
-                      stroke="#070b12"
+                      fill={isSelected ? "#1D4ED8" : node.color}
+                      fillOpacity={node.visibleAtView ? 0.92 : 0.28}
+                      stroke="#FFFFFF"
                       strokeWidth={1.5}
                     />
-                    <text
-                      x={pt.cx + r + 5}
-                      y={pt.cy + 3}
-                      className="fill-slate-200 text-[10px] font-medium"
-                    >
-                      {node.label.slice(0, 28)}
-                    </text>
+                    {(node.visibleAtView || isSelected) ? (
+                      <text
+                        x={pt.cx + r + 5}
+                        y={pt.cy + 3}
+                        className={`text-[9.5px] ${
+                          isSelected ? "fill-[#1D4ED8] font-semibold" : "fill-[#374151] font-medium"
+                        }`}
+                      >
+                        {node.label.slice(0, 26)}
+                      </text>
+                    ) : null}
                   </g>
                 );
               })}
             </g>
           </svg>
-          <span className="absolute bottom-2 left-2 rounded border border-slate-700 bg-slate-900/90 px-2 py-0.5 font-mono text-[10px] text-slate-400">
-            SVG Fallback Mode
-          </span>
         </div>
       ) : (
-        <div ref={containerRef} className="h-full w-full min-h-[380px]" />
+        <div ref={containerRef} className="h-full w-full min-h-[480px]" />
       )}
 
-      {/* Zoom & Reset Controls */}
       {nodes.length > 0 ? (
-        <div className="absolute right-2.5 top-2.5 z-10 flex flex-col gap-1 rounded-lg border border-slate-800 bg-[#0b1220]/90 p-1 backdrop-blur">
+        <div className="absolute right-3 top-3 z-10 flex flex-col gap-1 rounded-lg border border-[#E5E7EB] bg-white/95 p-1 shadow-xs">
           <button
             type="button"
             title="Zoom in"
             aria-label="Zoom in graph"
             onClick={() => handleZoom(1.25)}
-            className="rounded p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-cyan-300"
+            className="rounded p-1.5 text-[#5B616E] transition hover:bg-[#F3F4F6] hover:text-[#14171C]"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -406,7 +402,7 @@ export function EpistemicGraphSigmaInner({
             title="Zoom out"
             aria-label="Zoom out graph"
             onClick={() => handleZoom(0.8)}
-            className="rounded p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-cyan-300"
+            className="rounded p-1.5 text-[#5B616E] transition hover:bg-[#F3F4F6] hover:text-[#14171C]"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -415,7 +411,7 @@ export function EpistemicGraphSigmaInner({
             title="Reset camera"
             aria-label="Reset graph camera"
             onClick={handleResetCamera}
-            className="rounded p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-cyan-300"
+            className="rounded p-1.5 text-[#5B616E] transition hover:bg-[#F3F4F6] hover:text-[#14171C]"
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </button>

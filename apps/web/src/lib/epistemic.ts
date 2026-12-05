@@ -18,96 +18,123 @@ export interface StatusMeta {
 
 const STATUS_META_MAP: Record<ClaimStatus, StatusMeta> = {
   ACTIVE: {
-    label: "ACTIVE",
-    shortLabel: "ACT",
-    color: "#22d3ee",
-    badgeClass: "bg-cyan-500/15 text-cyan-300 border-cyan-400/40",
-    dotClass: "bg-cyan-400",
+    label: "Active",
+    shortLabel: "Active",
+    color: "#0F766E",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    dotClass: "bg-emerald-600",
   },
   SUPERSEDED: {
-    label: "SUPERSEDED",
-    shortLabel: "SUP",
-    color: "#64748b",
-    badgeClass: "bg-slate-500/15 text-slate-300 border-slate-500/40",
-    dotClass: "bg-slate-500",
+    label: "Superseded",
+    shortLabel: "Old",
+    color: "#64748B",
+    badgeClass: "bg-slate-100 text-slate-600 border-slate-200",
+    dotClass: "bg-slate-400",
   },
   MODIFIED: {
-    label: "MODIFIED",
-    shortLabel: "MOD",
-    color: "#60a5fa",
-    badgeClass: "bg-blue-500/15 text-blue-300 border-blue-400/40",
-    dotClass: "bg-blue-400",
+    label: "Updated",
+    shortLabel: "Updated",
+    color: "#1D4ED8",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
+    dotClass: "bg-blue-600",
   },
   STALE_DEPENDENCY: {
-    label: "STALE_DEPENDENCY",
-    shortLabel: "STALE",
-    color: "#f59e0b",
-    badgeClass: "bg-amber-500/15 text-amber-300 border-amber-400/50 animate-pulse",
-    dotClass: "bg-amber-400",
+    label: "Needs Re-Check",
+    shortLabel: "Stale",
+    color: "#B45309",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+    dotClass: "bg-amber-600",
   },
   DISPUTED: {
-    label: "DISPUTED",
-    shortLabel: "DISP",
-    color: "#fb7185",
-    badgeClass: "bg-rose-500/15 text-rose-300 border-rose-400/50",
-    dotClass: "bg-rose-400",
+    label: "Disputed",
+    shortLabel: "Conflict",
+    color: "#BE123C",
+    badgeClass: "bg-rose-50 text-rose-800 border-rose-200",
+    dotClass: "bg-rose-600",
   },
   REJECTED: {
-    label: "REJECTED",
-    shortLabel: "REJ",
-    color: "#ef4444",
-    badgeClass: "bg-red-500/20 text-red-300 border-red-500/50",
-    dotClass: "bg-red-500",
+    label: "Blocked",
+    shortLabel: "Blocked",
+    color: "#B91C1C",
+    badgeClass: "bg-red-50 text-red-700 border-red-200",
+    dotClass: "bg-red-600",
   },
 };
 
 const ACTION_META_MAP: Record<ActionType, { label: string; color: string; badgeClass: string }> = {
   ADD: {
-    label: "ADD",
-    color: "#10b981",
-    badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-400/40",
+    label: "Added",
+    color: "#0F766E",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
   },
   REPLACE: {
-    label: "REPLACE",
-    color: "#22d3ee",
-    badgeClass: "bg-cyan-500/15 text-cyan-300 border-cyan-400/40",
+    label: "Replaced",
+    color: "#1D4ED8",
+    badgeClass: "bg-blue-50 text-blue-800 border-blue-200",
   },
   MODIFY: {
-    label: "MODIFY",
-    color: "#60a5fa",
-    badgeClass: "bg-blue-500/15 text-blue-300 border-blue-400/40",
+    label: "Updated",
+    color: "#1D4ED8",
+    badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
   },
   COEXIST: {
-    label: "COEXIST",
-    color: "#a78bfa",
-    badgeClass: "bg-violet-500/15 text-violet-300 border-violet-400/40",
+    label: "Scoped",
+    color: "#6D28D9",
+    badgeClass: "bg-violet-50 text-violet-800 border-violet-200",
   },
   REJECT: {
-    label: "REJECT",
-    color: "#ef4444",
-    badgeClass: "bg-red-500/20 text-red-300 border-red-500/50",
+    label: "Blocked",
+    color: "#B91C1C",
+    badgeClass: "bg-red-50 text-red-700 border-red-200",
   },
   DISPUTED: {
-    label: "DISPUTED",
-    color: "#fb7185",
-    badgeClass: "bg-rose-500/20 text-rose-300 border-rose-400/50",
+    label: "Conflict",
+    color: "#BE123C",
+    badgeClass: "bg-rose-50 text-rose-800 border-rose-200",
   },
   CORROBORATE: {
-    label: "CORROBORATE",
-    color: "#34d399",
-    badgeClass: "bg-emerald-500/15 text-emerald-200 border-emerald-400/40",
+    label: "Confirmed",
+    color: "#0F766E",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
   },
   RETRACT: {
-    label: "RETRACT",
-    color: "#f97316",
-    badgeClass: "bg-orange-500/15 text-orange-300 border-orange-400/40",
+    label: "Retracted",
+    color: "#C2410C",
+    badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
   },
   REINSTATE: {
-    label: "REINSTATE",
-    color: "#2dd4bf",
-    badgeClass: "bg-teal-500/15 text-teal-300 border-teal-400/40",
+    label: "Restored",
+    color: "#0F766E",
+    badgeClass: "bg-teal-50 text-teal-800 border-teal-200",
   },
 };
+
+/** Format scalar or structured JSON claim values into readable plain text (never `[object Object]`). */
+export function formatClaimValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "—";
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => formatClaimValue(item)).join(", ");
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "")
+      .map(([k, v]) => (Array.isArray(v) ? `${k}: ${v.join(", ")}` : `${k}: ${String(v)}`));
+    return entries.length > 0 ? entries.join(" · ") : "—";
+  }
+  return String(value);
+}
+
+export function formatContextFrameLabel(dimensions: Record<string, string> | null | undefined): string {
+  if (!dimensions) return "Global";
+  const entries = Object.entries(dimensions);
+  if (entries.length === 0) return "Global";
+  return entries.map(([k, v]) => `${k}=${v}`).join(" · ");
+}
 
 export function getStatusMeta(status: ClaimStatus): StatusMeta {
   return STATUS_META_MAP[status] ?? STATUS_META_MAP.ACTIVE;
@@ -215,11 +242,11 @@ export function extractDominanceWaterfall(
   const ch = decision?.scorecard?.challenger_breakdown;
   const inc = decision?.scorecard?.incumbent_breakdown;
   const specs: { key: DominanceTermRow["key"]; label: string }[] = [
-    { key: "authority", label: "Authority & Trust" },
-    { key: "corroboration", label: "Corroboration (Roots)" },
-    { key: "recency", label: "Recency Decay" },
-    { key: "specificity", label: "Frame Specificity" },
-    { key: "cue", label: "Supersession Cue" },
+    { key: "authority", label: "Source Trust" },
+    { key: "corroboration", label: "Agreement" },
+    { key: "recency", label: "Freshness" },
+    { key: "specificity", label: "Context Fit" },
+    { key: "cue", label: "Update Signal" },
   ];
 
   const terms = specs.map((spec) => ({
@@ -489,7 +516,7 @@ export function buildBlastRadiusGraph(
     const deltaVal = simulation?.delta_prob?.[id];
     return {
       id,
-      label: raw.surface_text || `${raw.predicate} = ${String(raw.object_value ?? "")}`,
+      label: raw.surface_text || `${raw.predicate} = ${formatClaimValue(raw.object_value)}`,
       status: raw.status,
       jtmsLabel: raw.jtms_label,
       probability: raw.projected_probability,

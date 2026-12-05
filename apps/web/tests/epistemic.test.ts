@@ -199,4 +199,16 @@ describe("epistemic UI helpers", () => {
     );
     assert.equal(epistemic.buildGraphPath({}), "/v1/graph");
   });
+
+  it("formats structured object values and context scopes cleanly without [object Object]", () => {
+    const formatted = epistemic.formatClaimValue({
+      date: "2026-08-21",
+      time: "20:00",
+      venue: "Indiranagar",
+    });
+    assert.ok(formatted.includes("Indiranagar"));
+    assert.ok(!formatted.includes("[object Object]"));
+    assert.equal(epistemic.formatContextFrameLabel({ env: "prod", region: "eu" }), "env=prod · region=eu");
+    assert.equal(epistemic.formatContextFrameLabel({}), "Global");
+  });
 });

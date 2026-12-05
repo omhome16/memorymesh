@@ -1,11 +1,32 @@
 import type { Metadata } from "next";
+import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
 
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "MemoryMesh | Epistemic Control Plane Workbench",
+  title: "MemoryMesh — Conflict-Aware AI Memory",
   description:
-    "Conflict-Aware Bi-Temporal Epistemic Memory Engine with JTMS Dependency Cascades, Subjective Logic, and Cryptographic Provenance.",
+    "Personal epistemic AI memory workspace with bi-temporal history, conflict resolution, and cryptographic auditability.",
 };
 
 export default function RootLayout({
@@ -14,8 +35,11 @@ export default function RootLayout({
   children: ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#070b12] text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
+    <html
+      lang="en"
+      className={`${plusJakarta.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="min-h-screen bg-[#F7F7F5] text-[#14171C] antialiased selection:bg-[#1D4ED8]/15 selection:text-[#1E3A8A]">
         {children}
       </body>
     </html>

@@ -1,4 +1,4 @@
-"""Headless Playwright end-to-end verification for MemoryMesh Mission Control UI."""
+"""End-to-end Playwright verification for the MemoryMesh Mission Control Next.js UI."""
 
 from __future__ import annotations
 
@@ -6,32 +6,14 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-import httpx
-import pytest
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT / "apps" / "web"
-
-
-def _kill_proc_tree(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    else:
-        proc.terminate()
-        try:
-            proc.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            proc.kill()
 
 
 def _wait_http_ok(url: str, timeout_s: float = 45.0) -> None:
@@ -39,17 +21,34 @@ def _wait_http_ok(url: str, timeout_s: float = 45.0) -> None:
     last_err: Exception | None = None
     while time.time() < deadline:
         try:
-            r = httpx.get(url, timeout=2.0)
-            if r.status_code < 400:
-                return
-        except Exception as exc:  # noqa: BLE001
+            with urllib.request.urlopen(url, timeout=2.0) as resp:
+                if 200 <= resp.status < 300:
+                    return
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_err = exc
-        time.sleep(0.5)
+        time.sleep(0.4)
     raise RuntimeError(f"Service at {url} did not become ready within {timeout_s}s: {last_err}")
 
 
+def _terminate_tree(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def test_mission_control_workbench_e2e():
-    """Verify full 4-pane UI against live FastAPI backend with 14-event demo, tamper check, and tabs."""
+    """Verify full MemoryMesh UI against live FastAPI backend with 14-event demo, tamper check, and tabs."""
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
     env["TRANSFORMERS_NO_TF"] = "1"
@@ -59,7 +58,7 @@ def test_mission_control_workbench_e2e():
         [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"],
         cwd=str(ROOT),
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
     )
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
@@ -67,7 +66,7 @@ def test_mission_control_workbench_e2e():
         [npm_cmd, "run", "start", "--", "--port", "3000"],
         cwd=str(WEB_DIR),
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
     )
 
@@ -80,7 +79,7 @@ def test_mission_control_workbench_e2e():
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1600, "height": 1000})
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.on("pageerror", lambda err: page_errors.append(str(err)))
             page.on(
                 "response",
@@ -88,17 +87,15 @@ def test_mission_control_workbench_e2e():
             )
 
             page.goto("http://localhost:3000", wait_until="domcontentloaded")
-            page.get_by_role("heading", name="MemoryMesh").wait_for(timeout=20000)
-            load_btn = page.get_by_role("button", name="Load Companion Demo (14)")
+            page.get_by_text("Ledger Verified").wait_for(timeout=20000)
+            load_btn = page.get_by_role("banner").get_by_role("button", name="Load Companion Demo (14)")
             expect(load_btn).to_be_enabled(timeout=20000)
-            page.get_by_text("store:").wait_for(timeout=15000)
-            assert "API OFFLINE" not in page.content()
 
             # 1. Run 14-event Companion Demo
             load_btn.click()
-            page.get_by_text("Step 14").wait_for(timeout=30000)
-            expect(load_btn).to_be_enabled(timeout=20000)
-            assert page.get_by_text("Leaks: 0").is_visible()
+            expect(load_btn).to_be_enabled(timeout=30000)
+            page.get_by_role("button", name="Active Memories (").wait_for(timeout=15000)
+            page.get_by_role("button", name="Needs Review (").wait_for(timeout=15000)
 
             # 2. Tamper simulation & cryptographic detection
             tamper_btn = page.get_by_role("banner").get_by_role("button", name="Simulate Tamper")
@@ -111,15 +108,17 @@ def test_mission_control_workbench_e2e():
             restore_btn.click()
             page.get_by_text("CRYPTOGRAPHIC TAMPER DETECTED").wait_for(state="detached", timeout=15000)
 
-            # 3. Switch key analytical tabs cleanly
-            page.get_by_role("button", name="vs Naive RAG").click()
+            # 3. Switch across all 4 clean workspace tabs
+            page.get_by_role("button", name="Memory Map").click()
             page.get_by_role("button", name="Blast-Radius DAG").click()
-            page.get_by_role("button", name="MeshBench Lab & SNH'26 Telemetry").click()
-            page.get_by_text("MeshBench").first.wait_for(timeout=10000)
+            page.get_by_role("button", name="Time Machine").click()
+            page.get_by_text("2D Time Machine").wait_for(timeout=10000)
+            page.get_by_role("button", name="Benchmarks").click()
+            page.get_by_text("Accuracy & Leak Benchmarks").wait_for(timeout=10000)
 
             assert not page_errors, f"Uncaught page errors: {page_errors}"
-            assert not server_5xx, f"HTTP 5xx errors: {server_5xx}"
+            assert not server_5xx, f"Server 5xx errors: {server_5xx}"
             browser.close()
     finally:
-        _kill_proc_tree(web_proc)
-        _kill_proc_tree(api_proc)
+        _terminate_tree(web_proc)
+        _terminate_tree(api_proc)

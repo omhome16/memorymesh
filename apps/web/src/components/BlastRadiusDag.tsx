@@ -14,7 +14,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { Flame, GitBranch, Sparkles, XCircle } from "lucide-react";
+import { Flame, RotateCcw } from "lucide-react";
 import { simulateBlastRadius } from "@/lib/api";
 import { buildBlastRadiusGraph, getStatusMeta } from "@/lib/epistemic";
 import type { ClaimStatus, GraphEdge, GraphNode, SimulationResponse } from "@/lib/types";
@@ -35,52 +35,53 @@ const EpistemicDagNode = React.memo(function EpistemicDagNode({
   data,
 }: NodeProps<Node<BlastNodeData>>) {
   const statusMeta = getStatusMeta(data.status);
-  let frameClass = "border-slate-700 bg-[#0b1220]";
+  let frameClass = "border-[#E5E7EB] bg-white";
   if (data.isSeed) {
-    frameClass = "border-rose-400 bg-rose-950/35 ring-2 ring-rose-500/35";
+    frameClass = "border-rose-400 bg-rose-50/70 ring-2 ring-rose-200";
   } else if (data.isImpacted) {
-    frameClass = "border-amber-400 bg-amber-950/35 ring-2 ring-amber-400/40 animate-pulse";
+    frameClass = "border-amber-400 bg-amber-50/70 ring-2 ring-amber-200";
   } else if (data.selected) {
-    frameClass = "border-cyan-400 bg-cyan-950/30 ring-2 ring-cyan-400/35";
+    frameClass = "border-[#1D4ED8] bg-blue-50/40 ring-2 ring-blue-100";
   }
 
   return (
-    <div className={`w-56 rounded-xl border px-3 py-2 text-left shadow-lg transition ${frameClass}`}>
-      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !bg-cyan-400" />
-      <div className="mb-1 flex items-center justify-between gap-1">
-        <span className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold ${statusMeta.badgeClass}`}>
-          {data.status}
+    <div className={`w-60 rounded-xl border px-3.5 py-2.5 text-left shadow-xs transition ${frameClass}`}>
+      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !bg-[#1D4ED8]" />
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusMeta.badgeClass}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
+          {statusMeta.label}
         </span>
-        <span className="font-mono text-[10px] text-slate-300 tabular-nums">
-          JTMS:{data.jtmsLabel} · {(data.probability * 100).toFixed(0)}%
+        <span className="font-mono text-[10px] text-[#5B616E] tabular-nums">
+          {(data.probability * 100).toFixed(0)}%
         </span>
       </div>
 
-      <div className="text-[11px] font-medium leading-snug text-slate-100 line-clamp-2">
+      <div className="text-xs font-medium leading-snug text-[#14171C] line-clamp-2">
         {data.label}
       </div>
 
       {(data.isSeed || data.isImpacted || data.deltaProb !== null) ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-slate-800/80 pt-1 font-mono text-[9px]">
+        <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[#E5E7EB] pt-1.5 font-mono text-[10px]">
           {data.isSeed ? (
-            <span className="rounded bg-rose-500/25 px-1.5 py-0.5 font-semibold text-rose-200">
-              HYPOTHETICAL FLIP OUT
+            <span className="rounded bg-rose-100 px-1.5 py-0.5 font-medium text-rose-700">
+              Changed Source
             </span>
           ) : null}
           {data.transitionText ? (
-            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-200">
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
               {data.transitionText}
             </span>
           ) : null}
           {data.deltaProb !== null ? (
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-amber-300 tabular-nums">
-              ΔP {data.deltaProb >= 0 ? "+" : ""}
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[#5B616E] tabular-nums">
+              {data.deltaProb >= 0 ? "+" : ""}
               {(data.deltaProb * 100).toFixed(1)}%
             </span>
           ) : null}
         </div>
       ) : null}
-      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !bg-cyan-400" />
+      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !bg-[#1D4ED8]" />
     </div>
   );
 });
@@ -130,7 +131,7 @@ export function BlastRadiusDag({
         laidOut.push({
           id: item.id,
           type: "epistemicDagNode",
-          position: { x: layer * 270 + 24, y: idx * 124 + 24 },
+          position: { x: layer * 285 + 24, y: idx * 124 + 24 },
           data: {
             label: item.label,
             status: item.status,
@@ -154,30 +155,30 @@ export function BlastRadiusDag({
         id: e.id,
         source: e.source,
         target: e.target,
-        label: e.edgeType,
-        animated: e.highlighted,
+        label: e.edgeType.replace(/_/g, " ").toLowerCase(),
+        animated: e.highlighted || e.edgeType === "INVALIDATES",
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: e.highlighted ? "#f59e0b" : "#38bdf8",
+          color: e.highlighted ? "#D97706" : "#9CA3AF",
         },
         style: {
-          stroke: e.highlighted ? "#f59e0b" : "#475569",
-          strokeWidth: e.highlighted ? 2.4 : 1.5,
+          stroke: e.highlighted ? "#D97706" : "#CBD5E1",
+          strokeWidth: e.highlighted ? 2 : 1.4,
         },
         labelStyle: {
-          fill: e.highlighted ? "#fcd34d" : "#94a3b8",
+          fill: "#5B616E",
           fontSize: 10,
-          fontFamily: "var(--font-mono)",
+          fontWeight: 500,
         },
         labelBgStyle: {
-          fill: "#070b12",
-          fillOpacity: 0.85,
+          fill: "#FFFFFF",
+          fillOpacity: 0.9,
         },
       })),
     [dag.edges],
   );
 
-  async function runShadowSimulation() {
+  async function handleRunShadowSim() {
     if (!seedClaimId) return;
     setSimLoading(true);
     setSimError(null);
@@ -192,37 +193,30 @@ export function BlastRadiusDag({
   }
 
   return (
-    <div className="flex h-full flex-col gap-2.5">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#0b1220] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <GitBranch className="h-3.5 w-3.5 text-amber-400" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            JTMS Dependency &amp; Blast-Radius DAG
-          </span>
-          <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-            Non-Mutating Shadow Sim
-          </span>
-        </div>
+    <div className="flex h-full flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-[#5B616E]">
+          Shows which plans and checklists break if the selected fact changes — without modifying live memory.
+        </p>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={!seedClaimId || simLoading}
-            onClick={() => void runShadowSimulation()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40"
+            onClick={() => void handleRunShadowSim()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#14171C] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#272B33] disabled:opacity-40"
           >
             <Flame className="h-3.5 w-3.5" />
-            {simLoading ? "Simulating..." : "Simulate Change"}
+            {simLoading ? "Simulating..." : "Simulate What Breaks"}
           </button>
 
           {simulation ? (
             <button
               type="button"
               onClick={() => setSimulation(null)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-300 transition hover:border-slate-500"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#5B616E] transition hover:text-[#14171C]"
             >
-              <XCircle className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5" />
               Clear
             </button>
           ) : null}
@@ -230,51 +224,44 @@ export function BlastRadiusDag({
       </div>
 
       {simError ? (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {simError}
         </div>
       ) : null}
 
       {simulation ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-950/20 px-3 py-2 text-xs">
-          <div className="flex items-center gap-2 text-amber-200">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span>
-              Shadow flip-out on{" "}
-              <code className="font-mono text-amber-100">{simulation.hypothetical_flip_out.join(", ")}</code>{" "}
-              impacts{" "}
-              <strong className="font-mono text-amber-300">{simulation.impacted_ids.length}</strong>{" "}
-              downstream node(s) without mutating graph state.
-            </span>
-          </div>
-          <span className="font-mono text-[10px] text-amber-300/80">
-            {Object.keys(simulation.justification_paths).length} justification path(s)
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <span>
+            <strong>Preview only:</strong> {simulation.impacted_ids.length} downstream item
+            {simulation.impacted_ids.length === 1 ? "" : "s"} would become{" "}
+            <span className="font-semibold">Needs Re-Check</span>. Live memory unchanged.
           </span>
         </div>
       ) : null}
 
-      {/* Flow Canvas */}
-      <div className="min-h-[380px] flex-1 overflow-hidden rounded-xl border border-slate-800/90 bg-[#060a11]">
-        {flowNodes.length === 0 ? (
-          <div className="flex h-full min-h-[380px] items-center justify-center p-6 text-center text-xs text-slate-400">
-            Load a scenario or select a claim to inspect JTMS dependency cascades.
+      <div className="min-h-[460px] flex-1 overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#FAFBFD]">
+        {nodes.length === 0 ? (
+          <div className="flex h-full min-h-[460px] items-center justify-center p-6 text-center text-sm text-[#5B616E]">
+            No dependency chains yet. Load the companion demo to explore downstream impacts.
           </div>
         ) : (
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
             nodeTypes={nodeTypes}
-            onNodeClick={(_event, node) => onSelectClaim(node.id)}
+            onNodeClick={(_ev, node) => onSelectClaim(node.id)}
             fitView
             minZoom={0.3}
             maxZoom={1.8}
-            proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#1e293b" />
-            <Controls />
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#E5E7EB" />
+            <Controls showInteractive={false} />
             <MiniMap
-              nodeColor={(n) => getStatusMeta((n.data as BlastNodeData).status).color}
-              maskColor="rgba(7, 11, 18, 0.78)"
+              nodeColor={(n) => {
+                const st = (n.data as BlastNodeData)?.status;
+                return st ? getStatusMeta(st).color : "#94A3B8";
+              }}
+              maskColor="rgba(247, 247, 245, 0.72)"
             />
           </ReactFlow>
         )}
