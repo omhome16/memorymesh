@@ -5,29 +5,31 @@
 
 @layer base {
   :root {
-    --bg-canvas: #F7F7F5;
+    --bg-canvas: #FAFAFA;
     --bg-surface: #FFFFFF;
-    --bg-subtle: #F1F2F4;
-    --bg-hover: #FAFBFD;
-    --border-hairline: #E5E7EB;
-    --ink-primary: #14171C;
-    --ink-secondary: #5B616E;
-    --ink-muted: #8E95A2;
-    --accent-primary: #1D4ED8;
-    --truth-emerald: #0F766E;
+    --bg-subtle: #F4F4F5;
+    --bg-hover: #F4F4F5;
+    --border-hairline: #E4E4E7;
+    --ink-primary: #111113;
+    --ink-secondary: #52525B;
+    --ink-muted: #A1A1AA;
+    --accent-primary: #18181B;
+    --accent-soft: #F4F4F5;
+    --truth-emerald: #059669;
     color-scheme: light;
   }
 
   .dark {
-    --bg-canvas: #0C0E12;
-    --bg-surface: #14171F;
-    --bg-subtle: #1D222D;
-    --bg-hover: #191D27;
-    --border-hairline: #272C39;
-    --ink-primary: #F3F4F6;
-    --ink-secondary: #9CA3AF;
-    --ink-muted: #6B7280;
-    --accent-primary: #3B82F6;
+    --bg-canvas: #09090B;
+    --bg-surface: #111113;
+    --bg-subtle: #18181B;
+    --bg-hover: #1C1C20;
+    --border-hairline: #27272A;
+    --ink-primary: #FAFAFA;
+    --ink-secondary: #A1A1AA;
+    --ink-muted: #71717A;
+    --accent-primary: #FAFAFA;
+    --accent-soft: #18181B;
     --truth-emerald: #10B981;
     color-scheme: dark;
   }
@@ -37,17 +39,19 @@
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    text-rendering: optimizeLegibility;
   }
 
-  .font-display {
-    font-family: var(--font-display), Georgia, serif;
-    letter-spacing: -0.015em;
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 
   code,
   pre,
   .font-mono {
-    font-family: var(--font-mono), Consolas, monospace;
+    font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
   }
 }
@@ -56,7 +60,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom minimal scrollbar */
+/* Minimal scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -67,23 +71,27 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #D1D5DB;
+  background: #D4D4D8;
   border-radius: 9999px;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: #333A4A;
+  background: #27272A;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9CA3AF;
+  background: #A1A1AA;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #3F3F46;
 }
 
 /* React Flow theme integration */
 .react-flow__controls {
   background: var(--bg-surface) !important;
   border: 1px solid var(--border-hairline) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12) !important;
+  box-shadow: none !important;
   border-radius: 8px !important;
   overflow: hidden;
 }

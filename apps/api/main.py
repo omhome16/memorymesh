@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 import socket
 import time
 from collections.abc import AsyncIterator
@@ -32,7 +33,7 @@ from memorymesh.domain.models import (
     QuerySpec,
 )
 from memorymesh.domain.registry import PredicateRegistry
-from memorymesh.engine import IngestResult, MemoryMeshEngine
+from memorymesh.engine import IngestResult, MemoryMeshEngine, _INJECTION_RE
 from memorymesh.provenance.ledger import GENESIS_HASH, LedgerVerifier
 from memorymesh.providers.llm_router import ChatToolOp, LLMRouter
 from memorymesh.providers.local_ml import LocalMLProvider
@@ -56,7 +57,12 @@ def _parse_iso_dt(value: str | datetime | None) -> datetime | None:
     cleaned = value.strip()
     if not cleaned:
         return None
-    dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00").replace("z", "+00:00"))
+    normalized = cleaned.replace("Z", "+00:00").replace("z", "+00:00")
+    normalized = re.sub(r"([+-])(\d):(\d{2})$", r"\g<1>0\2:\3", normalized)
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
@@ -192,7 +198,7 @@ class ChatTurnRequest(BaseModel):
 
     message: str = Field(..., min_length=1)
     history: list[dict[str, str]] = Field(default_factory=list)
-    source_id: str = "founder"
+    source_id: str = "user"
     authority_tier: AuthorityTier = AuthorityTier.T2_OWNER_OR_EXEC
     context_frame: dict[str, str] = Field(default_factory=dict)
     t_ref: datetime | None = None
@@ -1253,7 +1259,9 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
         eng: MemoryMeshEngine = application.state.engine
         t_now = req.t_ref or _utc_now()
         llm_configured = bool(
-            eng.llm_router.settings.groq_api_key or eng.llm_router.settings.gemini_api_key
+            eng.llm_router.settings.ollama_base_url
+            or eng.llm_router.settings.groq_api_key
+            or eng.llm_router.settings.gemini_api_key
         )
 
         known_preds = [
@@ -1286,8 +1294,9 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             merged_scope.update(op.scope)
 
             if op.tool_name == "save_memory":
+                raw_has_injection = bool(_INJECTION_RE.search(req.message))
                 ep = Episode(
-                    payload=op.text or req.message,
+                    payload=req.message if raw_has_injection else (op.text or req.message),
                     source_id=req.source_id,
                     root_origin_id=req.source_id,
                     authority_tier=req.authority_tier,
@@ -1351,12 +1360,12 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     t_tx=_parse_iso_dt(op.t_tx),
                     t_tx_compare=_parse_iso_dt(op.t_tx_compare),
                     entities=list(op.entities),
-                    top_k=5,
+                    top_k=10,
                 )
                 mm_res = eng.query(spec)
                 mm_dict = mm_res.model_dump(mode="json")
                 answer_text = _fallback_synthesized_answer(mm_dict)
-                latest_rag_compare = _run_rag_comparison_for_spec(spec, mm_res, top_k=5)
+                latest_rag_compare = _run_rag_comparison_for_spec(spec, mm_res, top_k=10)
                 for rc in mm_res.claims:
                     highlighted_ids.append(rc.claim.claim_id)
 
@@ -1536,6 +1545,12 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             },
             "last_benchmark_report": application.state.last_benchmark_report,
         }
+
+    @application.post("/v1/reset")
+    def reset_workspace() -> dict[str, Any]:
+        _reset_state()
+        _emit_sse("WORKSPACE_RESET", {"state_hash": engine.get_state_hash()})
+        return {"reset": True, "state_hash": engine.get_state_hash()}
 
     return application
 

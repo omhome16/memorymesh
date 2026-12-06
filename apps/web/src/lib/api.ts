@@ -217,3 +217,9 @@ export function sendChatTurn(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export function resetWorkspace(): Promise<{ reset: boolean; state_hash: string }> {
+  return requestJson<{ reset: boolean; state_hash: string }>("/v1/reset", {
+    method: "POST",
+  });
+}

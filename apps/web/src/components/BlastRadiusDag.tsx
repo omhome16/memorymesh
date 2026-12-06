@@ -188,28 +188,28 @@ export function BlastRadiusDag({
   }
 
   return (
-    <div className="flex h-full flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex h-full flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5">
         <p className="text-[11px] text-[var(--ink-secondary)]">
-          See which plans depend on the selected fact, and test what breaks without changing live memory.
+          Preview how changes ripple through dependent plans without altering saved memory.
         </p>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={!seedClaimId || simLoading}
             onClick={() => void handleRunShadowSim()}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--ink-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--bg-canvas)] transition hover:opacity-90 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md bg-[var(--ink-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--bg-canvas)] transition hover:opacity-90 disabled:opacity-40"
           >
             <Flame className="h-3 w-3" />
-            {simLoading ? "Simulating..." : "Simulate What Breaks"}
+            {simLoading ? "Simulating…" : "Simulate impact"}
           </button>
 
           {simulation ? (
             <button
               type="button"
               onClick={() => setSimulation(null)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             >
               <RotateCcw className="h-3 w-3" />
               Clear
@@ -219,19 +219,19 @@ export function BlastRadiusDag({
       </div>
 
       {simError ? (
-        <div className="rounded-lg border border-red-300 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-300">
+        <div className="border-b border-rose-500/30 bg-rose-500/10 px-4 py-1.5 text-xs text-rose-600 dark:text-rose-300">
           {simError}
         </div>
       ) : null}
 
       {simulation ? (
-        <div className="rounded-lg border border-amber-300/60 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
-          <strong>Preview only:</strong> {simulation.impacted_ids.length} dependent item
-          {simulation.impacted_ids.length === 1 ? "" : "s"} would go <strong>At Risk</strong>. Live memory untouched.
+        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+          Preview only: {simulation.impacted_ids.length} dependent item
+          {simulation.impacted_ids.length === 1 ? "" : "s"} would turn At Risk. Live memory unchanged.
         </div>
       ) : null}
 
-      <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hover)]">
+      <div className="min-h-[240px] flex-1 bg-[var(--bg-canvas)]">
         {nodes.length === 0 ? (
           <div className="flex h-full min-h-[260px] items-center justify-center p-6 text-center text-xs text-[var(--ink-secondary)]">
             No dependencies yet. Play the multi-turn conversation or send updates on the left.

@@ -2,26 +2,19 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowUp,
+  Ban,
+  Check,
   ChevronDown,
   ChevronRight,
-  Play,
   RotateCcw,
-  Search,
-  Send,
-  ShieldAlert,
-  Sparkles,
-  Wrench,
 } from "lucide-react";
 import type { ChatMessage, ChatToolCall } from "@/lib/types";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
   sending: boolean;
-  storyPlaying: boolean;
-  storyIndex: number;
-  totalStoryTurns: number;
-  onStartStory: () => void;
-  onNextStoryTurn: () => void;
   onResetAll: () => void;
   onSendMessage: (payload: {
     message: string;
@@ -29,112 +22,94 @@ interface ChatPanelProps {
     authorityTier: string;
     contextFrame: Record<string, string>;
   }) => Promise<void>;
-  onSelectClaim: (claimId: string) => void;
 }
 
-const PERSONA_OPTIONS = [
+const SOURCE_OPTIONS = [
   {
-    id: "founder",
-    label: "Founder (Verified)",
-    sourceId: "founder",
+    id: "direct",
+    label: "Direct message",
+    sourceId: "user",
     authorityTier: "T2_OWNER_OR_EXEC",
   },
   {
-    id: "ops",
-    label: "System Record (CMDB)",
-    sourceId: "cmdb",
+    id: "verified_system",
+    label: "Verified record",
+    sourceId: "system_record",
     authorityTier: "T1_SYSTEM_OF_RECORD",
   },
   {
-    id: "chat",
-    label: "Team Chat (Lower Trust)",
-    sourceId: "slack_member",
+    id: "team_chat",
+    label: "Team chat (unverified)",
+    sourceId: "team_chat",
     authorityTier: "T3_TEAM_OR_CHAT",
   },
   {
     id: "external",
-    label: "External Webhook (Untrusted)",
-    sourceId: "external_webhook",
+    label: "External link (untrusted)",
+    sourceId: "external_link",
     authorityTier: "T4_UNVERIFIED_EXTERNAL",
   },
 ] as const;
 
-const SCOPE_CHIPS: { label: string; value: Record<string, string> }[] = [
-  { label: "Auto / Global", value: {} },
-  { label: "Prod", value: { env: "prod" } },
-  { label: "Staging", value: { env: "staging" } },
-  { label: "Personal", value: { domain: "personal" } },
-];
-
-const SUGGESTED_PROMPTS = [
-  "What Python runtime is Server A running in prod vs staging?",
-  "We upgraded Server B in prod to Python 3.12.",
-  "Resolve the EU Service log retention conflict in favor of 180 days.",
-];
-
 const TOOL_LABELS: Record<string, string> = {
-  save_memory: "Save & Verify Memory",
-  search_memory: "Search Verified Memory",
-  check_impact: "Check Downstream Impact",
-  resolve_conflict: "Resolve Conflict",
-  compare_rag: "Compare vs Naive RAG",
-  time_travel_check: "Time-Travel Check",
+  save_memory: "Save memory",
+  search_memory: "Search memory",
+  check_impact: "Check impact",
+  resolve_conflict: "Resolve conflict",
+  compare_rag: "Compare vs RAG",
+  time_travel_check: "Check past date",
 };
 
-function toolStatusBadge(status: ChatToolCall["status"]): string {
-  switch (status) {
-    case "blocked":
-      return "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400";
-    case "alert":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300";
-    default:
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+function ToolGlyph({ status }: { status: ChatToolCall["status"] }) {
+  if (status === "blocked") {
+    return <Ban className="h-3.5 w-3.5 shrink-0 text-rose-500" />;
   }
+  if (status === "alert") {
+    return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />;
+  }
+  return <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
 }
 
-function ToolCallItem({ tc }: { tc: ChatToolCall }) {
+function ToolCallRow({ tc }: { tc: ChatToolCall }) {
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs transition">
+    <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs transition-colors duration-150">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-[var(--bg-hover)]"
       >
         <div className="flex min-w-0 items-center gap-2">
-          <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
-          <span className="font-medium text-[var(--ink-primary)]">
+          <ToolGlyph status={tc.status} />
+          <span className="shrink-0 font-medium text-[var(--ink-primary)]">
             {TOOL_LABELS[tc.tool_name] ?? tc.tool_name}
           </span>
           <span className="truncate text-[var(--ink-secondary)]">{tc.summary}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2 text-[var(--ink-muted)]">
           {tc.latency_ms > 0 ? (
-            <span className="font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
-              {Math.round(tc.latency_ms)}ms
+            <span className="font-mono text-[11px] tabular-nums">
+              {Math.round(tc.latency_ms)} ms
             </span>
           ) : null}
-          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${toolStatusBadge(tc.status)}`}>
-            {tc.status === "blocked" ? "Blocked" : tc.status === "alert" ? "Alert" : "Done"}
-          </span>
           {open ? (
-            <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <ChevronDown className="h-3.5 w-3.5" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <ChevronRight className="h-3.5 w-3.5" />
           )}
         </div>
       </button>
 
       {open ? (
-        <div className="space-y-1.5 border-t border-[var(--border-hairline)] px-3 py-2 font-mono text-[11px] text-[var(--ink-secondary)]">
+        <div className="space-y-1 border-t border-[var(--border-hairline)] px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--ink-secondary)]">
           <div>
-            <span className="text-[var(--ink-muted)]">Input: </span>
+            <span className="text-[var(--ink-muted)]">Input </span>
             {JSON.stringify(tc.arguments)}
           </div>
           {tc.result && Object.keys(tc.result).length > 0 ? (
             <div>
-              <span className="text-[var(--ink-muted)]">Result: </span>
+              <span className="text-[var(--ink-muted)]">Output </span>
               {JSON.stringify(tc.result)}
             </div>
           ) : null}
@@ -147,26 +122,19 @@ function ToolCallItem({ tc }: { tc: ChatToolCall }) {
 export function ChatPanel({
   messages,
   sending,
-  storyPlaying,
-  storyIndex,
-  totalStoryTurns,
-  onStartStory,
-  onNextStoryTurn,
   onResetAll,
   onSendMessage,
-  onSelectClaim,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
-  const [personaId, setPersonaId] = useState<string>("founder");
-  const [scopeIndex, setScopeIndex] = useState<number>(0);
+  const [sourceOptionId, setSourceOptionId] = useState<string>("direct");
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, sending]);
 
-  const persona = PERSONA_OPTIONS.find((p) => p.id === personaId) ?? PERSONA_OPTIONS[0];
-  const scope = SCOPE_CHIPS[scopeIndex] ?? SCOPE_CHIPS[0];
+  const sourceOpt =
+    SOURCE_OPTIONS.find((s) => s.id === sourceOptionId) ?? SOURCE_OPTIONS[0];
 
   async function submitText(text: string) {
     const clean = text.trim();
@@ -174,252 +142,144 @@ export function ChatPanel({
     setDraft("");
     await onSendMessage({
       message: clean,
-      sourceId: persona.sourceId,
-      authorityTier: persona.authorityTier,
-      contextFrame: scope.value,
+      sourceId: sourceOpt.sourceId,
+      authorityTier: sourceOpt.authorityTier,
+      contextFrame: {},
     });
   }
 
   return (
     <section
-      aria-label="Multi-turn AI Companion Chat"
-      className="flex h-full min-h-[460px] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm"
+      aria-label="Conversation"
+      className="flex h-full min-h-0 flex-col bg-[var(--bg-surface)]"
     >
-      {/* Top Chat Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-            <Sparkles className="h-4 w-4" />
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
-              Memory Companion Chat
-            </h2>
-            <p className="text-[11px] text-[var(--ink-muted)]">
-              Multi-turn conversation with live tool calls &amp; graph updates
-            </p>
-          </div>
-        </div>
+      {/* Flush 44px Panel Header */}
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-5">
+        <h2 className="text-[13px] font-medium tracking-[-0.01em] text-[var(--ink-primary)]">
+          Conversation
+        </h2>
 
-        <div className="flex items-center gap-1.5">
-          {storyIndex < totalStoryTurns ? (
-            <button
-              type="button"
-              disabled={sending}
-              onClick={storyIndex === 0 ? onStartStory : onNextStoryTurn}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-40"
-            >
-              <Play className="h-3 w-3" />
-              {storyPlaying
-                ? "Playing..."
-                : storyIndex === 0
-                  ? "Play 7-Turn Demo"
-                  : `Next Turn (${storyIndex}/${totalStoryTurns})`}
-            </button>
-          ) : (
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              All 7 Turns Complete
-            </span>
-          )}
+        {messages.length > 0 ? (
           <button
             type="button"
             disabled={sending}
             onClick={onResetAll}
-            title="Reset conversation and memory graph"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] disabled:opacity-40"
           >
             <RotateCcw className="h-3 w-3" />
             Reset
           </button>
-        </div>
+        ) : null}
       </div>
 
-      {/* Scrollable Message Thread */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-md flex-col items-center justify-center py-8 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--accent-primary)]">
-              <Sparkles className="h-5 w-5" />
+      {/* Message Stream */}
+      <div className="flex-1 overflow-y-auto px-5 py-6">
+        <div className="mx-auto flex min-h-full max-w-[640px] flex-col">
+          {messages.length === 0 ? (
+            <div className="my-auto py-8">
+              <h1 className="text-xl font-medium tracking-[-0.02em] text-[var(--ink-primary)]">
+                Blank memory workspace.
+              </h1>
+              <p className="mt-2 max-w-md text-[13px] leading-[1.6] text-[var(--ink-secondary)]">
+                Nothing is preloaded. Send your first message below to save facts, ask questions,
+                or test rumors and conflicting updates live against the graph.
+              </p>
             </div>
-            <h3 className="font-display text-2xl text-[var(--ink-primary)]">
-              Talk to an AI with real memory rules
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-secondary)]">
-              Watch every turn update the graph on the right, block fake rumors or prompt injections,
-              flag at-risk dependencies, and prove zero stale leaks compared to standard RAG.
-            </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={onStartStory}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:opacity-90"
-              >
-                <Play className="h-3.5 w-3.5" />
-                Play Multi-Turn Demo
-              </button>
-              <button
-                type="button"
-                onClick={onNextStoryTurn}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-hover)]"
-              >
-                Step Turn 1
-              </button>
-            </div>
-            <div className="mt-5 w-full space-y-1.5 text-left">
-              <div className="text-[11px] font-medium text-[var(--ink-muted)]">
-                Or ask / test directly:
-              </div>
-              {SUGGESTED_PROMPTS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => void submitText(q)}
-                  className="flex w-full items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-left text-xs text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)]/40 hover:text-[var(--ink-primary)]"
-                >
-                  <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
-                  <span>{q}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          messages.map((msg) => {
-            const isUser = msg.role === "user";
-            return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
-              >
-                <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-[var(--ink-muted)]">
-                  <span className="font-medium text-[var(--ink-secondary)]">
-                    {isUser ? msg.senderLabel || "You" : "MemoryMesh Assistant"}
-                  </span>
-                  {msg.authorityLabel ? <span>· {msg.authorityLabel}</span> : null}
-                  {msg.turnLabel ? (
-                    <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px]">
-                      {msg.turnLabel}
-                    </span>
-                  ) : null}
-                </div>
+          ) : (
+            <div className="space-y-6">
+              {messages.map((msg) => {
+                const isUser = msg.role === "user";
+                if (isUser) {
+                  return (
+                    <div key={msg.id} className="flex flex-col items-end gap-1">
+                      {msg.authorityLabel ? (
+                        <span className="text-[11px] text-[var(--ink-muted)]">
+                          {msg.authorityLabel}
+                        </span>
+                      ) : null}
+                      <div className="max-w-[84%] whitespace-pre-line rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[14px] leading-[1.55] text-[var(--ink-primary)]">
+                        {msg.content}
+                      </div>
+                    </div>
+                  );
+                }
 
-                {isUser ? (
-                  <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-[var(--accent-primary)] px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm">
-                    {msg.content}
-                  </div>
-                ) : (
-                  <div className="w-full max-w-[94%] space-y-2">
+                return (
+                  <div key={msg.id} className="space-y-2.5">
                     {msg.toolCalls && msg.toolCalls.length > 0 ? (
                       <div className="space-y-1.5">
                         {msg.toolCalls.map((tc) => (
-                          <ToolCallItem key={tc.id} tc={tc} />
+                          <ToolCallRow key={tc.id} tc={tc} />
                         ))}
                       </div>
                     ) : null}
 
-                    <div className="rounded-2xl rounded-tl-sm border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 text-sm leading-relaxed text-[var(--ink-primary)]">
+                    <p className="text-[14px] leading-[1.6] text-[var(--ink-primary)]">
                       {msg.content}
-                      {msg.highlightedIds && msg.highlightedIds.length > 0 ? (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border-hairline)] pt-2">
-                          <span className="text-[11px] text-[var(--ink-muted)]">
-                            Touched on graph:
-                          </span>
-                          {msg.highlightedIds.slice(0, 4).map((cid, idx) => (
-                            <button
-                              key={cid}
-                              type="button"
-                              onClick={() => onSelectClaim(cid)}
-                              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)]"
-                            >
-                              Node #{idx + 1}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
+                    </p>
                   </div>
-                )}
-              </div>
-            );
-          })
-        )}
+                );
+              })}
 
-        {sending ? (
-          <div className="flex items-start">
-            <div className="inline-flex items-center gap-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--ink-secondary)]">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-primary)]" />
-              Running tools &amp; updating live graph...
+              {sending ? (
+                <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ink-primary)]" />
+                  <span>Thinking…</span>
+                </div>
+              ) : null}
+              <div ref={scrollEndRef} />
             </div>
-          </div>
-        ) : null}
-
-        <div ref={scrollEndRef} />
+          )}
+        </div>
       </div>
 
-      {/* Bottom Sticky Multi-Turn Composer */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submitText(draft);
-        }}
-        className="space-y-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <label className="flex items-center gap-1.5 text-[var(--ink-secondary)]">
-            <ShieldAlert className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span>Speak as:</span>
-            <select
-              value={personaId}
-              onChange={(e) => setPersonaId(e.target.value)}
-              aria-label="Message sender role"
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-1 text-xs font-medium text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
-            >
-              {PERSONA_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="flex items-center gap-1">
-            {SCOPE_CHIPS.map((chip, idx) => (
-              <button
-                key={chip.label}
-                type="button"
-                onClick={() => setScopeIndex(idx)}
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
-                  scopeIndex === idx
-                    ? "bg-[var(--ink-primary)] text-[var(--bg-surface)]"
-                    : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex gap-2">
+      {/* Minimal Docked Composer */}
+      <div className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitText(draft);
+          }}
+          className="mx-auto max-w-[640px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 transition-colors focus-within:border-[var(--ink-secondary)]"
+        >
           <input
             type="text"
             value={draft}
             disabled={sending}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Tell MemoryMesh a new update, rumor, or ask a question..."
+            placeholder="Message MemoryMesh…"
             aria-label="Chat message input"
-            className="flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none focus:border-[var(--accent-primary)] disabled:opacity-60"
+            className="w-full bg-transparent text-[14px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none disabled:opacity-50"
           />
-          <button
-            type="submit"
-            disabled={sending || !draft.trim()}
-            aria-label="Send message"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
-          >
-            <Send className="h-3.5 w-3.5" />
-            Send
-          </button>
-        </div>
-      </form>
+
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+              <span>Source</span>
+              <select
+                value={sourceOptionId}
+                onChange={(e) => setSourceOptionId(e.target.value)}
+                aria-label="Message sender role"
+                className="cursor-pointer bg-transparent text-[11px] font-medium text-[var(--ink-secondary)] outline-none hover:text-[var(--ink-primary)]"
+              >
+                {SOURCE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="submit"
+              disabled={sending || !draft.trim()}
+              aria-label="Send message"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ink-primary)] text-[var(--bg-surface)] transition hover:opacity-85 disabled:opacity-30"
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

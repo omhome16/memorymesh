@@ -58,12 +58,12 @@ export function BiTemporalPlane({
   const effectiveTxMs = activeTTx ? Date.parse(activeTTx) : sliderTxMs ?? bounds.maxMs;
 
   const [queryText, setQueryText] = useState(
-    sampleQueries[2]?.query_text || "What Python runtime was Server A running in prod on Aug 19?",
+    sampleQueries[1]?.query_text || "When did Flight AZ-204 land as of Sept 10 at 10:00 AM?",
   );
-  const [queryMode, setQueryMode] = useState<QueryMode>("AS_OF");
-  const [frameText, setFrameText] = useState("env=prod");
-  const [qTValid, setQTValid] = useState("2026-08-19T15:00:00Z");
-  const [qTTx, setQTTx] = useState("2026-09-06T12:00:00Z");
+  const [queryMode, setQueryMode] = useState<QueryMode>("AUDIT");
+  const [frameText, setFrameText] = useState("context=trip");
+  const [qTValid, setQTValid] = useState("2026-09-10T16:00:00Z");
+  const [qTTx, setQTTx] = useState("2026-09-10T10:00:00Z");
   const [qTTxCompare, setQTTxCompare] = useState("");
   const [entitiesText, setEntitiesText] = useState("");
   const [queryLoading, setQueryLoading] = useState(false);
@@ -447,17 +447,17 @@ export function BiTemporalPlane({
               type="text"
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
-              placeholder="Ask about any date, deployment, or belief diff..."
+              placeholder="Ask about any past date…"
               className="flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             <button
               type="button"
               disabled={queryLoading || !queryText.trim()}
               onClick={() => void runQuery()}
-              className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--ink-primary)] px-3 py-1.5 text-xs font-medium text-[var(--bg-surface)] transition hover:opacity-85 disabled:opacity-40"
             >
               <Play className="h-3 w-3" />
-              {queryLoading ? "Checking..." : "Run Query"}
+              {queryLoading ? "Checking…" : "Run query"}
             </button>
           </div>
 

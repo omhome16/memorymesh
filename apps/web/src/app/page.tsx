@@ -1,35 +1,22 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Moon, Sun } from "lucide-react";
 import {
-  AlertTriangle,
-  Database,
-  GitBranch,
-  Moon,
-  Network,
-  ShieldAlert,
-  ShieldCheck,
-  Sun,
-} from "lucide-react";
-import {
-  compareRagBaseline,
   getClaimHistory,
   getConflicts,
   getEventsStreamUrl,
   getGraph,
   getHealth,
   getTelemetry,
-  listScenarios,
-  queryMemory,
+  resetWorkspace,
   resolveConflict,
   restoreTamper,
   retractEvidence,
-  runScenario,
   sendChatTurn,
   simulateTamper,
   verifyAudit,
 } from "@/lib/api";
-import { buildToolCallsFromScenarioEvents, STORY_TURNS } from "@/lib/storyTurns";
 import type {
   AuditVerifyResponse,
   ChatMessage,
@@ -41,8 +28,6 @@ import type {
   HealthResponse,
   MeshBenchReport,
   RagCompareResponse,
-  SampleQuery,
-  ScenarioEventItem,
   TelemetryResponse,
 } from "@/lib/types";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -50,18 +35,16 @@ import { EpistemicGraphCanvas } from "@/components/EpistemicGraphCanvas";
 import { BlastRadiusDag } from "@/components/BlastRadiusDag";
 import { StateProofTray, type BottomTrayTab } from "@/components/StateProofTray";
 
-const DEFAULT_SCENARIO = "founder_companion_14";
-
-function authorityLabelForTier(tier: string): string {
+function sourceCaptionForTier(tier: string): string | undefined {
   switch (tier) {
     case "T1_SYSTEM_OF_RECORD":
-      return "System Record";
-    case "T2_OWNER_OR_EXEC":
-      return "Founder";
+      return "Verified record";
     case "T3_TEAM_OR_CHAT":
-      return "Team Chat";
+      return "Team chat (unverified)";
+    case "T4_UNVERIFIED_EXTERNAL":
+      return "External link (untrusted)";
     default:
-      return "External / Untrusted";
+      return undefined;
   }
 }
 
@@ -75,13 +58,9 @@ export default function HomePage() {
   const [audit, setAudit] = useState<AuditVerifyResponse | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryResponse | null>(null);
   const [benchmarkReport, setBenchmarkReport] = useState<MeshBenchReport | null>(null);
-  const [sampleQueries, setSampleQueries] = useState<SampleQuery[]>([]);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
-  const [storyPlaying, setStoryPlaying] = useState(false);
-  const [storyIndex, setStoryIndex] = useState(0);
-  const storyRunIdRef = useRef(0);
 
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
   const [selectedHistory, setSelectedHistory] = useState<ClaimHistoryResponse | null>(null);
@@ -98,7 +77,6 @@ export default function HomePage() {
   const [activeTTx, setActiveTTx] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  // Sync light/dark theme after hydration so SSR and client initial pass match cleanly.
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem("mm_theme");
@@ -108,7 +86,7 @@ export default function HomePage() {
       setIsDark(prefersDark);
       document.documentElement.classList.toggle("dark", prefersDark);
     } catch {
-      // Ignore storage access failures in locked sandboxes.
+      // Ignore storage access errors in locked browsers.
     }
   }, []);
 
@@ -163,7 +141,6 @@ export default function HomePage() {
     [activeTValid, activeTTx, includeHistory],
   );
 
-  // Load full claim inspection detail whenever selectedClaimId changes.
   useEffect(() => {
     if (!selectedClaimId) {
       setSelectedHistory(null);
@@ -188,14 +165,6 @@ export default function HomePage() {
 
   useEffect(() => {
     void refreshGraphAndState(null, null, includeHistory);
-    void listScenarios()
-      .then((res) => {
-        const found = res.scenarios.find((s) => s.scenario_id === DEFAULT_SCENARIO);
-        if (found?.sample_queries) setSampleQueries(found.sample_queries);
-      })
-      .catch(() => {
-        // Ignore transient scenario listing failure.
-      });
   }, [refreshGraphAndState, includeHistory]);
 
   useEffect(() => {
@@ -215,6 +184,7 @@ export default function HomePage() {
               "TAMPER_SIMULATED",
               "TAMPER_RESTORED",
               "CHAT_TURN",
+              "WORKSPACE_RESET",
             ].includes(parsed.event)
           ) {
             void refreshGraphAndState();
@@ -224,169 +194,27 @@ export default function HomePage() {
         }
       };
     } catch {
-      // Fallback safely without breaking UI if EventSource fails.
+      // Fallback gracefully if EventSource fails.
     }
     return () => {
       es?.close();
     };
   }, [refreshGraphAndState]);
 
-  const executeSingleStoryTurn = useCallback(
-    async (turnIdx: number, runId: number): Promise<boolean> => {
-      const spec = STORY_TURNS[turnIdx];
-      if (!spec || storyRunIdRef.current !== runId) return false;
-
-      const userMsg: ChatMessage = {
-        id: `story_user_${spec.id}_${Date.now()}`,
-        role: "user",
-        content: spec.userMessage,
-        senderLabel: spec.senderName,
-        authorityLabel: spec.authorityLabel,
-        turnLabel: spec.label,
-      };
-      setMessages((prev) => [...prev, userMsg]);
-      setSending(true);
-      setStatusError(null);
-
-      try {
-        const executedItems: ScenarioEventItem[] = [];
-        for (const stepIdx of spec.stepIndices) {
-          if (storyRunIdRef.current !== runId) return false;
-          const res = await runScenario(DEFAULT_SCENARIO, {
-            stepIndex: stepIdx,
-            reset: stepIdx === 0,
-          });
-          executedItems.push(...res.events);
-        }
-
-        const { toolCalls, highlightedIds: touched } =
-          buildToolCallsFromScenarioEvents(executedItems);
-
-        if (spec.alsoCompareRagQuery) {
-          const cmp = await compareRagBaseline({
-            query_text: spec.alsoCompareRagQuery.query_text,
-            mode: "PRESENT",
-            frame: spec.alsoCompareRagQuery.frame ?? {},
-            entities: spec.alsoCompareRagQuery.entities ?? [],
-            top_k: 5,
-          });
-          setLatestRagCompare(cmp);
-          toolCalls.push({
-            id: `tc_cmp_${spec.id}`,
-            tool_name: "compare_rag",
-            status: "ok",
-            latency_ms: Math.round(cmp.memorymesh.latency_ms),
-            arguments: { query: spec.alsoCompareRagQuery.query_text },
-            summary: `MemoryMesh: ${cmp.memorymesh.leak_count} leaks vs Naive RAG: ${cmp.naive_rag.total_leaks} leaks`,
-            result: {
-              memorymesh_answer: cmp.memorymesh.synthesized_answer,
-              naive_rag_answer: cmp.naive_rag.synthesized_answer,
-            },
-          });
-        }
-
-        if (spec.alsoTimeTravelCheck) {
-          const tt = await queryMemory({
-            query_text: spec.alsoTimeTravelCheck.query_text,
-            mode: spec.alsoTimeTravelCheck.mode,
-            frame: spec.alsoTimeTravelCheck.frame ?? {},
-            t_valid: spec.alsoTimeTravelCheck.t_valid,
-            t_tx: spec.alsoTimeTravelCheck.t_tx,
-            entities: spec.alsoTimeTravelCheck.entities ?? [],
-            top_k: 5,
-            include_proof: true,
-          });
-          toolCalls.push({
-            id: `tc_tt_${spec.id}`,
-            tool_name: "time_travel_check",
-            status: "ok",
-            latency_ms: Math.round(tt.latency_ms),
-            arguments: {
-              world_date: spec.alsoTimeTravelCheck.t_valid.slice(0, 10),
-              ai_knowledge_date: spec.alsoTimeTravelCheck.t_tx.slice(0, 10),
-            },
-            summary: `Verified past AI snapshot with ${tt.leak_count} leaks (${tt.claims.length} matched)`,
-            result: {
-              answer: tt.synthesized_answer,
-            },
-          });
-        }
-
-        if (storyRunIdRef.current !== runId) return false;
-
-        const assistantMsg: ChatMessage = {
-          id: `story_asst_${spec.id}_${Date.now()}`,
-          role: "assistant",
-          content: spec.assistantSummary(executedItems),
-          turnLabel: spec.label,
-          toolCalls,
-          highlightedIds: touched,
-        };
-
-        setMessages((prev) => [...prev, assistantMsg]);
-        setHighlightedIds(touched);
-        if (touched[0]) setSelectedClaimId(touched[0]);
-        if (spec.focusTab) setBottomTab(spec.focusTab);
-        setStoryIndex(turnIdx + 1);
-
-        await refreshGraphAndState(null, null, includeHistory);
-        return true;
-      } catch (err) {
-        setStatusError(err instanceof Error ? err.message : "Failed executing demo turn");
-        return false;
-      } finally {
-        setSending(false);
-      }
-    },
-    [refreshGraphAndState, includeHistory],
-  );
-
-  async function handleStartStory() {
-    if (sending || storyPlaying) return;
-    const nextRunId = storyRunIdRef.current + 1;
-    storyRunIdRef.current = nextRunId;
-    setStoryPlaying(true);
-
-    let startAt = storyIndex;
-    if (startAt >= STORY_TURNS.length) {
-      startAt = 0;
-      setMessages([]);
-      setStoryIndex(0);
-    }
-
-    for (let i = startAt; i < STORY_TURNS.length; i += 1) {
-      if (storyRunIdRef.current !== nextRunId) break;
-      const ok = await executeSingleStoryTurn(i, nextRunId);
-      if (!ok) break;
-      if (i < STORY_TURNS.length - 1) {
-        await new Promise((r) => setTimeout(r, 950));
-      }
-    }
-
-    if (storyRunIdRef.current === nextRunId) {
-      setStoryPlaying(false);
-    }
-  }
-
-  async function handleNextStoryTurn() {
-    if (sending || storyPlaying || storyIndex >= STORY_TURNS.length) return;
-    const nextRunId = storyRunIdRef.current + 1;
-    storyRunIdRef.current = nextRunId;
-    await executeSingleStoryTurn(storyIndex, nextRunId);
-  }
-
   async function handleResetAll() {
-    storyRunIdRef.current += 1;
-    setStoryPlaying(false);
     setSending(false);
     setMessages([]);
-    setStoryIndex(0);
     setHighlightedIds([]);
     setSelectedClaimId(null);
     setSelectedHistory(null);
     setLatestRagCompare(null);
     setActiveTValid(null);
     setActiveTTx(null);
+    try {
+      await resetWorkspace();
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "Reset failed");
+    }
     await refreshGraphAndState(null, null, includeHistory);
   }
 
@@ -396,8 +224,6 @@ export default function HomePage() {
     authorityTier: string;
     contextFrame: Record<string, string>;
   }) {
-    storyRunIdRef.current += 1;
-    setStoryPlaying(false);
     setSending(true);
     setStatusError(null);
 
@@ -405,13 +231,7 @@ export default function HomePage() {
       id: `user_${Date.now()}`,
       role: "user",
       content: payload.message,
-      senderLabel: authorityLabelForTier(payload.authorityTier),
-      authorityLabel:
-        Object.keys(payload.contextFrame).length > 0
-          ? Object.entries(payload.contextFrame)
-              .map(([k, v]) => `${k}=${v}`)
-              .join(", ")
-          : undefined,
+      authorityLabel: sourceCaptionForTier(payload.authorityTier),
     };
 
     const historyPayload = messages.slice(-8).map((m) => ({
@@ -457,7 +277,7 @@ export default function HomePage() {
         {
           id: `err_${Date.now()}`,
           role: "assistant",
-          content: `Could not reach backend: ${errText}`,
+          content: `Backend error: ${errText}`,
         },
       ]);
     } finally {
@@ -474,7 +294,7 @@ export default function HomePage() {
     try {
       await resolveConflict(claimId, {
         winner_claim_id: winnerClaimId,
-        actor_id: "operator_ui",
+        actor_id: "user",
         rationale,
       });
       setSelectedClaimId(winnerClaimId);
@@ -491,7 +311,7 @@ export default function HomePage() {
     setBusyAction("retract");
     try {
       await retractEvidence(claimId, {
-        actor_id: "operator_ui",
+        actor_id: "user",
         reason,
       });
       await refreshGraphAndState();
@@ -511,7 +331,7 @@ export default function HomePage() {
       }
       await refreshGraphAndState();
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "Tamper check action failed");
+      setStatusError(err instanceof Error ? err.message : "Audit check failed");
     }
   }
 
@@ -532,54 +352,42 @@ export default function HomePage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] lg:h-screen lg:overflow-hidden">
-      {/* Minimal 56px Top Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 lg:px-5">
-        <div className="flex items-center gap-3">
+      {/* Minimal 48px Structural Header */}
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5">
+        <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--ink-primary)] text-[var(--bg-surface)]">
-              <Database className="h-4 w-4" />
-            </div>
-            <div>
-              <span className="text-sm font-semibold tracking-tight text-[var(--ink-primary)]">
-                MemoryMesh
-              </span>
-              <span className="ml-2 hidden text-xs text-[var(--ink-muted)] sm:inline">
-                Verifiable AI Memory
-              </span>
-            </div>
+            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--ink-primary)] text-[10px] font-semibold text-[var(--bg-surface)]">
+              M
+            </span>
+            <span className="text-[13px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
+              MemoryMesh
+            </span>
           </div>
 
           <button
             type="button"
             onClick={() => void handleToggleTamper()}
-            title="Click to test tamper detection or restore the audit ledger"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+            title="Click to test tamper detection or restore the audit log"
+            className={`inline-flex items-center gap-1.5 text-xs transition ${
               ledgerTampered
-                ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
+                ? "font-medium text-rose-600 dark:text-rose-400"
+                : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            {ledgerTampered ? (
-              <>
-                <ShieldAlert className="h-3.5 w-3.5" />
-                Tamper Detected · Click to Restore
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Ledger Verified
-              </>
-            )}
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                ledgerTampered ? "bg-rose-500" : "bg-emerald-500"
+              }`}
+            />
+            {ledgerTampered ? "Tamper detected — restore" : "Audit verified"}
           </button>
 
           {health && health.status !== "ok" ? (
-            <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-700 dark:text-rose-300">
-              API Issue
-            </span>
+            <span className="text-xs text-rose-600 dark:text-rose-400">API offline</span>
           ) : null}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-4">
           {conflictClustersCount > 0 ? (
             <button
               type="button"
@@ -590,17 +398,10 @@ export default function HomePage() {
                 if (cid) setSelectedClaimId(cid);
                 setBottomTab("inspector");
               }}
-              className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300"
+              className="text-xs font-medium text-rose-600 underline underline-offset-4 dark:text-rose-400"
             >
-              <AlertTriangle className="h-3 w-3" />
-              {conflictClustersCount} Conflict Waiting
+              {conflictClustersCount} conflict to resolve
             </button>
-          ) : null}
-
-          {telemetry?.llm?.live_calls ? (
-            <span className="hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--ink-secondary)] md:inline-flex">
-              Groq {telemetry.llm.overall_p50_ms.toFixed(0)}ms · {telemetry.llm.live_calls} live
-            </span>
           ) : null}
 
           <button
@@ -608,7 +409,7 @@ export default function HomePage() {
             onClick={toggleTheme}
             aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
             title={isDark ? "Light mode" : "Dark mode"}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -616,44 +417,34 @@ export default function HomePage() {
       </header>
 
       {statusError ? (
-        <div className="border-b border-rose-500/30 bg-rose-500/10 px-4 py-1.5 text-xs text-rose-700 dark:text-rose-300">
+        <div className="border-b border-rose-500/30 bg-rose-500/10 px-5 py-1.5 text-xs text-rose-600 dark:text-rose-400">
           {statusError}
         </div>
       ) : null}
 
-      {/* Main 50 / 50 Split Screen */}
-      <main className="grid flex-1 gap-3.5 p-3.5 lg:grid-cols-12 lg:overflow-hidden">
-        {/* Left Half: Multi-Turn Conversation + Real Tool Calls */}
-        <div className="min-h-[480px] lg:col-span-6 lg:h-full lg:min-h-0">
+      {/* Flush 50 / 50 Split Workbench */}
+      <main className="grid flex-1 min-h-0 lg:grid-cols-12">
+        {/* Left Half: Multi-Turn Chat */}
+        <div className="min-h-[480px] border-b border-[var(--border-hairline)] lg:col-span-6 lg:min-h-0 lg:border-b-0 lg:border-r">
           <ChatPanel
             messages={messages}
             sending={sending}
-            storyPlaying={storyPlaying}
-            storyIndex={storyIndex}
-            totalStoryTurns={STORY_TURNS.length}
-            onStartStory={() => void handleStartStory()}
-            onNextStoryTurn={() => void handleNextStoryTurn()}
             onResetAll={() => void handleResetAll()}
             onSendMessage={handleSendLiveChat}
-            onSelectClaim={(cid) => {
-              setSelectedClaimId(cid);
-              setBottomTab("inspector");
-            }}
           />
         </div>
 
-        {/* Right Half: Top Live Morphing Graph + Bottom Live State & Proof Tray */}
-        <div className="flex flex-col gap-3.5 lg:col-span-6 lg:h-full lg:min-h-0">
-          {/* Top Right: Live Memory Graph or Impact Flow */}
+        {/* Right Half: Top Live Graph + Bottom Inspector & Verification */}
+        <div className="flex min-h-0 flex-col lg:col-span-6">
+          {/* Top Right: Live Memory Graph / Impact Flow */}
           <section
             aria-label="Live Memory Graph"
-            className="flex min-h-[290px] flex-[1.2] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm lg:min-h-0"
+            className="flex min-h-[280px] flex-[1.2] flex-col border-b border-[var(--border-hairline)] lg:min-h-0"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2">
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <h2 className="text-xs font-semibold text-[var(--ink-primary)]">
-                  Live Memory Graph
+            <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4">
+              <div className="flex items-center gap-3">
+                <h2 className="text-[13px] font-medium tracking-[-0.01em] text-[var(--ink-primary)]">
+                  Memory graph
                 </h2>
                 <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
                   {nodes.length} nodes · {edges.length} links
@@ -662,37 +453,35 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => void handleApplyTimeTravel(null, null)}
-                    className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]"
+                    className="text-[11px] font-medium text-[var(--ink-secondary)] underline underline-offset-4 hover:text-[var(--ink-primary)]"
                   >
-                    Viewing Past Date ×
+                    Viewing past date ×
                   </button>
                 ) : null}
               </div>
 
-              <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] p-0.5">
+              <div className="flex items-center gap-4 text-xs">
                 <button
                   type="button"
                   onClick={() => setGraphView("map")}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  className={`font-medium transition ${
                     graphView === "map"
-                      ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                      ? "text-[var(--ink-primary)] underline decoration-[var(--ink-primary)] decoration-2 underline-offset-4"
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  <Network className="h-3 w-3" />
-                  Memory Map
+                  Graph
                 </button>
                 <button
                   type="button"
                   onClick={() => setGraphView("blast")}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  className={`font-medium transition ${
                     graphView === "blast"
-                      ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                      ? "text-[var(--ink-primary)] underline decoration-[var(--ink-primary)] decoration-2 underline-offset-4"
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  <GitBranch className="h-3 w-3" />
-                  Impact Flow
+                  Dependencies
                 </button>
               </div>
             </div>
@@ -727,8 +516,8 @@ export default function HomePage() {
             </div>
           </section>
 
-          {/* Bottom Right: Live State Counters, Inspector, vs Naive RAG, Time & Lab */}
-          <div className="flex min-h-[250px] flex-1 flex-col lg:min-h-0">
+          {/* Bottom Right: Inspector, Compare vs RAG, Time & Benchmarks */}
+          <div className="flex min-h-[240px] flex-1 flex-col lg:min-h-0">
             <StateProofTray
               activeTab={bottomTab}
               onTabChange={setBottomTab}
@@ -742,7 +531,7 @@ export default function HomePage() {
               onSelectClaim={setSelectedClaimId}
               latestRagCompare={latestRagCompare}
               onUpdateRagCompare={setLatestRagCompare}
-              sampleQueries={sampleQueries}
+              sampleQueries={[]}
               activeTValid={activeTValid}
               activeTTx={activeTTx}
               onApplyTimeTravel={handleApplyTimeTravel}

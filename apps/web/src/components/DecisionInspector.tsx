@@ -39,9 +39,9 @@ interface DecisionInspectorProps {
 
 function friendlySourceTier(tier: string): string {
   if (tier.startsWith("T1")) return "System Record";
-  if (tier.startsWith("T2")) return "Founder / Owner";
+  if (tier.startsWith("T2")) return "Direct User";
   if (tier.startsWith("T3")) return "Team Chat";
-  return "External / Unverified";
+  return "External Source";
 }
 
 export function DecisionInspector({
@@ -125,9 +125,9 @@ export function DecisionInspector({
       {/* Unresolved Conflict Action Box */}
       {activeCluster && activeCluster.claims.length > 1 ? (
         <div className="space-y-2 rounded-xl border border-rose-300/60 bg-rose-500/10 p-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">
             <Gavel className="h-3.5 w-3.5" />
-            Conflict Waiting for Your Choice
+            Choose which statement to keep
           </div>
           <div className="grid gap-1.5 sm:grid-cols-2">
             {activeCluster.claims.map((cand) => (
@@ -165,21 +165,20 @@ export function DecisionInspector({
 
       {/* Main Selected Belief Summary */}
       <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${statusMeta.badgeClass}`}
-            >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[var(--ink-secondary)]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-primary)]">
               <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
               {statusMeta.label}
             </span>
             {actionMeta ? (
-              <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${actionMeta.badgeClass}`}>
-                {actionMeta.label}
-              </span>
+              <>
+                <span className="text-[var(--ink-muted)]">·</span>
+                <span>{actionMeta.label}</span>
+              </>
             ) : null}
           </div>
-          <span className="font-mono text-xs font-semibold text-[var(--truth-emerald)] tabular-nums">
+          <span className="font-mono text-xs font-medium text-[var(--truth-emerald)] tabular-nums">
             {confidencePct}% trusted
           </span>
         </div>

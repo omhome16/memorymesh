@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     groq_fast_model: str = "llama-3.1-8b-instant"
     gemini_model: str = "gemini-2.5-flash"
 
+    ollama_base_url: str = ""
+    ollama_model: str = "qwen3:4b"
+    ollama_think: bool = False
+    llm_primary_provider: str = "auto"
+
     embedding_model: str = "BAAI/bge-base-en-v1.5"
     nli_model: str = "cross-encoder/nli-deberta-v3-base"
     device: str = "auto"

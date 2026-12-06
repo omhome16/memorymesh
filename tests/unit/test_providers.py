@@ -597,3 +597,38 @@ def test_llm_router_chat_plan_and_reply(tmp_path: Path) -> None:
     )
     assert "3.12" in reply
 
+
+def test_llm_router_ollama_provider_and_think_strip(tmp_path: Path) -> None:
+    """LLMRouter routes cleanly to Ollama primary and strips optional Qwen think tags."""
+    calls: list[dict[str, str]] = []
+
+    def _fake_ollama(*, model, system_prompt, user_prompt, schema_cls):
+        calls.append({"model": model, "schema": schema_cls.__name__})
+        if schema_cls.__name__ == "_ChatPlanPayload":
+            raw = '<think>reasoning trace</think>```json\n{"operations":[{"tool_name":"save_memory","text":"User lives in Austin"}]}\n```'
+            return raw, {"prompt_tokens": 90, "completion_tokens": 25}
+        raw = '{"reply": "Saved your residence in Austin."}'
+        return raw, {"prompt_tokens": 60, "completion_tokens": 12}
+
+    settings = Settings(
+        _env_file=None,
+        ollama_base_url="http://127.0.0.1:11434",
+        ollama_model="qwen3:4b",
+        llm_primary_provider="ollama",
+        llm_cache_mode="live",
+        llm_cache_dir=str(tmp_path),
+    )
+    router = LLMRouter(settings=settings, ollama_client=_fake_ollama)
+
+    ops = router.plan_chat_turn("Remember I live in Austin", known_predicates=["lives_in"])
+    assert len(ops) == 1
+    assert ops[0].tool_name == "save_memory"
+    assert calls[0]["model"] == "qwen3:4b"
+
+    reply = router.compose_chat_reply("Remember I live in Austin", tool_results=[{"tool": "save_memory"}])
+    assert "Austin" in reply
+    tel = router.get_telemetry()
+    assert tel.tokens_by_provider["ollama"]["calls"] == 2
+    assert tel.tokens_by_provider["ollama"]["total_tokens"] == 187
+
+

@@ -103,7 +103,7 @@ export function MeshBenchLab({
               type="button"
               disabled={running}
               onClick={() => void handleRunBench()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ink-primary)] px-3 py-1.5 text-xs font-medium text-[var(--bg-surface)] transition hover:opacity-85 disabled:opacity-40"
             >
               <Play className="h-3 w-3" />
               {running ? "Running..." : "Run MeshBench"}

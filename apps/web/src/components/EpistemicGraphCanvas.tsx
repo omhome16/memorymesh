@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import React, { useMemo, useState } from "react";
-import { History, Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { formatClaimValue, getStatusMeta } from "@/lib/epistemic";
 import type { ClaimStatus, GraphEdge, GraphNode } from "@/lib/types";
 
@@ -11,8 +11,8 @@ const EpistemicGraphSigmaInner = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full min-h-[280px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hover)] text-xs text-[var(--ink-secondary)]">
-        Loading live memory graph...
+      <div className="flex h-full min-h-[260px] items-center justify-center text-xs text-[var(--ink-muted)]">
+        Loading memory graph…
       </div>
     ),
   },
@@ -47,6 +47,7 @@ export function EpistemicGraphCanvas({
   isDark = false,
 }: EpistemicGraphCanvasProps) {
   const [statusFilter, setStatusFilter] = useState<ClaimStatus | "ALL">("ALL");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
   const filteredNodes = useMemo(() => {
@@ -72,73 +73,98 @@ export function EpistemicGraphCanvas({
   );
 
   return (
-    <div className="flex h-full flex-col gap-2">
-      {/* Compact Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1">
+    <div className="flex h-full flex-col">
+      {/* Uncluttered Hairline Subbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5">
+        <div className="flex flex-wrap items-center gap-4">
           <button
             type="button"
             onClick={() => setStatusFilter("ALL")}
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+            className={`py-0.5 text-[11px] font-medium transition ${
               statusFilter === "ALL"
-                ? "bg-[var(--ink-primary)] text-[var(--bg-canvas)]"
-                : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                ? "text-[var(--ink-primary)] underline decoration-[var(--ink-primary)] decoration-2 underline-offset-4"
+                : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            All ({nodes.length})
+            All <span className="font-mono text-[var(--ink-muted)] tabular-nums">{nodes.length}</span>
           </button>
 
           {FILTER_STATUSES.map((st) => {
             const meta = getStatusMeta(st);
             const count = nodes.filter((n) => n.status === st).length;
+            if (count === 0 && statusFilter !== st) return null;
             const active = statusFilter === st;
             return (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(active ? "ALL" : st)}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
+                className={`inline-flex items-center gap-1.5 py-0.5 text-[11px] font-medium transition ${
                   active
-                    ? meta.badgeClass
-                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    ? "text-[var(--ink-primary)] underline decoration-[var(--ink-primary)] decoration-2 underline-offset-4"
+                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
-                {meta.shortLabel} ({count})
+                <span>{meta.shortLabel}</span>
+                <span className="font-mono text-[var(--ink-muted)] tabular-nums">{count}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <input
-              type="text"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search graph..."
-              aria-label="Filter graph nodes"
-              className="w-32 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1 pl-6 pr-2 text-[11px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none focus:border-[var(--accent-primary)]"
-            />
-          </div>
+        <div className="flex items-center gap-3">
+          {searchOpen ? (
+            <div className="flex items-center gap-1 border-b border-[var(--ink-primary)] pb-0.5">
+              <Search className="h-3 w-3 text-[var(--ink-muted)]" />
+              <input
+                type="text"
+                autoFocus
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Filter nodes…"
+                aria-label="Filter graph nodes"
+                className="w-28 bg-transparent text-[11px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none"
+              />
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => {
+                  setSearchText("");
+                  setSearchOpen(false);
+                }}
+                className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Filter graph"
+              title="Filter graph nodes"
+              className="text-[var(--ink-secondary)] transition hover:text-[var(--ink-primary)]"
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => onToggleIncludeHistory(!includeHistory)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+            className={`text-[11px] font-medium transition ${
               includeHistory
-                ? "border-[var(--accent-primary)]/40 bg-blue-500/10 text-[var(--accent-primary)]"
-                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                ? "text-[var(--ink-primary)]"
+                : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            <History className="h-3 w-3" />
-            {includeHistory ? "History On" : "Current"}
+            {includeHistory ? "History: On" : "History: Off"}
           </button>
         </div>
       </div>
 
-      {/* Live Canvas */}
+      {/* Full-bleed Canvas */}
       <div className="min-h-0 flex-1">
         <EpistemicGraphSigmaInner
           nodes={filteredNodes}

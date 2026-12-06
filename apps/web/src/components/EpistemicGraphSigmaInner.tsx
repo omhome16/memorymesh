@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { MultiDirectedGraph } from "graphology";
 import forceAtlas2 from "graphology-layout-forceatlas2";
-import Sigma, { DEFAULT_STYLES } from "sigma";
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { formatClaimValue, getStatusMeta } from "@/lib/epistemic";
 import type { ClaimStatus, GraphEdge, GraphNode } from "@/lib/types";
@@ -17,10 +16,11 @@ interface EpistemicGraphSigmaInnerProps {
   isDark?: boolean;
 }
 
-interface NodeAttrs {
-  x: number;
-  y: number;
-  size: number;
+interface PositionedNode {
+  id: string;
+  cx: number;
+  cy: number;
+  r: number;
   color: string;
   label: string;
   status: ClaimStatus;
@@ -28,10 +28,16 @@ interface NodeAttrs {
   probability: number;
 }
 
-interface EdgeAttrs {
+interface PositionedEdge {
+  id: string;
+  src: string;
+  dst: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
   color: string;
-  size: number;
-  label: string;
+  width: number;
   edgeType: string;
 }
 
@@ -41,8 +47,8 @@ function getEdgeColor(edgeType: string, isDark: boolean): string {
         DEPENDS_ON: "#60A5FA",
         INVALIDATES: "#F59E0B",
         REINSTATES: "#10B981",
-        SUPERSEDES: "#4B5563",
-        SUPERSEDES_HIST: "#374151",
+        SUPERSEDES: "#3F3F46",
+        SUPERSEDES_HIST: "#27272A",
         MODIFIES: "#3B82F6",
         CONTRADICTS: "#FB7185",
         RETRACTED_BY: "#EF4444",
@@ -50,86 +56,14 @@ function getEdgeColor(edgeType: string, isDark: boolean): string {
     : {
         DEPENDS_ON: "#93C5FD",
         INVALIDATES: "#F59E0B",
-        REINSTATES: "#0F766E",
-        SUPERSEDES: "#CBD5E1",
-        SUPERSEDES_HIST: "#E2E8F0",
+        REINSTATES: "#059669",
+        SUPERSEDES: "#D4D4D8",
+        SUPERSEDES_HIST: "#E4E4E7",
         MODIFIES: "#60A5FA",
-        CONTRADICTS: "#E11D48",
-        RETRACTED_BY: "#DC2626",
+        CONTRADICTS: "#F43F5E",
+        RETRACTED_BY: "#EF4444",
       };
-  return map[edgeType] ?? (isDark ? "#4B5563" : "#CBD5E1");
-}
-
-function canCreateWebGL2(): boolean {
-  if (typeof document === "undefined") return false;
-  try {
-    const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2"));
-  } catch {
-    return false;
-  }
-}
-
-function buildLayoutGraph(nodes: GraphNode[], edges: GraphEdge[], isDark: boolean) {
-  const graph = new MultiDirectedGraph<NodeAttrs, EdgeAttrs>();
-  const count = Math.max(1, nodes.length);
-  const radius = Math.max(4, Math.sqrt(count) * 2.4);
-
-  nodes.forEach((node, idx) => {
-    const angle = (2 * Math.PI * idx) / count;
-    const prob = Math.max(0.05, Math.min(1, Number(node.projected_probability ?? 0.5)));
-    const meta = getStatusMeta(node.status);
-    const shortObj =
-      node.object_value === null || node.object_value === undefined
-        ? ""
-        : formatClaimValue(node.object_value);
-    const label = `${node.predicate.replace(/_/g, " ")}${shortObj ? `: ${shortObj}` : ""}`.slice(0, 32);
-
-    graph.addNode(node.claim_id, {
-      x: Math.cos(angle) * radius + (idx % 3) * 0.25,
-      y: Math.sin(angle) * radius + ((idx + 1) % 3) * 0.25,
-      size: 4.5 + prob * 4.5,
-      color: meta.color,
-      label,
-      status: node.status,
-      visibleAtView: node.visible_at_view,
-      probability: prob,
-    });
-  });
-
-  edges.forEach((edge, idx) => {
-    if (!graph.hasNode(edge.src_id) || !graph.hasNode(edge.dst_id)) {
-      return;
-    }
-    const key = edge.id || `${edge.src_id}_${edge.edge_type}_${edge.dst_id}_${idx}`;
-    if (graph.hasEdge(key)) {
-      return;
-    }
-    graph.addEdgeWithKey(key, edge.src_id, edge.dst_id, {
-      color: getEdgeColor(edge.edge_type, isDark),
-      size: edge.edge_type === "CONTRADICTS" || edge.edge_type === "INVALIDATES" ? 2 : 1.2,
-      label: edge.edge_type,
-      edgeType: edge.edge_type,
-    });
-  });
-
-  if (graph.order > 2) {
-    try {
-      forceAtlas2.assign(graph, {
-        iterations: 110,
-        settings: {
-          gravity: 0.7,
-          scalingRatio: 11,
-          barnesHutOptimize: graph.order > 40,
-          slowDown: 2,
-        },
-      });
-    } catch {
-      // Keep deterministic circular layout on degenerate cases
-    }
-  }
-
-  return graph;
+  return map[edgeType] ?? (isDark ? "#3F3F46" : "#D4D4D8");
 }
 
 export function EpistemicGraphSigmaInner({
@@ -140,290 +74,320 @@ export function EpistemicGraphSigmaInner({
   highlightedIds,
   isDark = false,
 }: EpistemicGraphSigmaInnerProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const sigmaRef = useRef<Sigma<NodeAttrs, EdgeAttrs> | null>(null);
-  const [useSvgFallback, setUseSvgFallback] = useState(false);
-  const [svgZoom, setSvgZoom] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const selectedRef = useRef<string | null>(selectedClaimId);
-  selectedRef.current = selectedClaimId;
-  const highlightedRef = useRef<Set<string> | undefined>(highlightedIds);
-  highlightedRef.current = highlightedIds;
-  const onSelectRef = useRef(onSelectClaim);
-  onSelectRef.current = onSelectClaim;
+  const { positionedNodes, positionedEdges } = useMemo(() => {
+    if (nodes.length === 0) {
+      return {
+        positionedNodes: [] as PositionedNode[],
+        positionedEdges: [] as PositionedEdge[],
+      };
+    }
 
-  const layoutData = useMemo(() => {
-    const graph = buildLayoutGraph(nodes, edges, isDark);
-    const positionedNodes = graph.mapNodes((key, attrs) => ({
-      id: key,
-      ...attrs,
-    }));
-    const positionedEdges = graph.mapEdges((key, attrs, src, dst) => ({
-      id: key,
-      src,
-      dst,
-      ...attrs,
-    }));
-    return { graph, positionedNodes, positionedEdges };
+    const graph = new MultiDirectedGraph();
+    const count = Math.max(1, nodes.length);
+    const radius = Math.max(8, Math.sqrt(count) * 5);
+
+    nodes.forEach((node, idx) => {
+      const angle = (2 * Math.PI * idx) / count;
+      graph.addNode(node.claim_id, {
+        x: Math.cos(angle) * radius + (idx % 3) * 0.8,
+        y: Math.sin(angle) * radius + ((idx + 1) % 3) * 0.8,
+      });
+    });
+
+    edges.forEach((edge, idx) => {
+      if (!graph.hasNode(edge.src_id) || !graph.hasNode(edge.dst_id)) return;
+      const key = edge.id || `${edge.src_id}_${edge.edge_type}_${edge.dst_id}_${idx}`;
+      if (!graph.hasEdge(key)) {
+        graph.addEdgeWithKey(key, edge.src_id, edge.dst_id);
+      }
+    });
+
+    if (graph.order > 1) {
+      try {
+        forceAtlas2.assign(graph, {
+          iterations: 120,
+          settings: {
+            gravity: 0.9,
+            strongGravityMode: true,
+            scalingRatio: 6,
+            barnesHutOptimize: graph.order > 40,
+            slowDown: 2,
+          },
+        });
+      } catch {
+        // Keep circular fallback coordinates.
+      }
+    }
+
+    // Clamp extreme isolated singletons gently inward before viewport fitting.
+    const dists = graph.mapNodes((_k, a) => Math.hypot(a.x, a.y)).sort((a, b) => a - b);
+    const medianDist = Math.max(0.05, dists[Math.floor(dists.length * 0.65)] ?? 1);
+    const maxRadius = medianDist * 2.0;
+
+    const raw = new Map<string, { x: number; y: number }>();
+    graph.forEachNode((key, attrs) => {
+      let x = Number(attrs.x ?? 0);
+      let y = Number(attrs.y ?? 0);
+      const r = Math.hypot(x, y);
+      if (r > maxRadius && r > 0) {
+        x = (x * maxRadius) / r;
+        y = (y * maxRadius) / r;
+      }
+      raw.set(key, { x, y });
+    });
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of raw.values()) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+
+    const spanX = Math.max(0.01, maxX - minX);
+    const spanY = Math.max(0.01, maxY - minY);
+    const padX = 96;
+    const padY = 56;
+    const width = 800 - padX * 2;
+    const height = 420 - padY * 2;
+
+    const coords = new Map<string, { cx: number; cy: number }>();
+    for (const [id, pt] of raw.entries()) {
+      const cx = raw.size === 1 ? 400 : padX + ((pt.x - minX) / spanX) * width;
+      const cy = raw.size === 1 ? 210 : padY + ((pt.y - minY) / spanY) * height;
+      coords.set(id, { cx, cy });
+    }
+
+    // Gentle pairwise repulsion pass so sibling nodes never overlap each other directly.
+    const ids = Array.from(coords.keys());
+    const minSep = 28;
+    for (let iter = 0; iter < 18; iter += 1) {
+      for (let i = 0; i < ids.length; i += 1) {
+        for (let j = i + 1; j < ids.length; j += 1) {
+          const a = coords.get(ids[i])!;
+          const b = coords.get(ids[j])!;
+          let dx = b.cx - a.cx;
+          let dy = b.cy - a.cy;
+          const d = Math.hypot(dx, dy);
+          if (d < minSep) {
+            if (d < 0.01) {
+              dx = 1;
+              dy = 0.5;
+            }
+            const push = (minSep - Math.max(0.01, d)) * 0.45;
+            const nx = dx / Math.max(0.01, d);
+            const ny = dy / Math.max(0.01, d);
+            a.cx = Math.max(52, Math.min(748, a.cx - nx * push));
+            a.cy = Math.max(36, Math.min(384, a.cy - ny * push));
+            b.cx = Math.max(52, Math.min(748, b.cx + nx * push));
+            b.cy = Math.max(36, Math.min(384, b.cy + ny * push));
+          }
+        }
+      }
+    }
+
+    const pNodes: PositionedNode[] = nodes.map((node) => {
+      const pt = coords.get(node.claim_id) ?? { cx: 400, cy: 210 };
+      const prob = Math.max(0.05, Math.min(1, Number(node.projected_probability ?? 0.5)));
+      const meta = getStatusMeta(node.status);
+      const val =
+        node.object_value === null || node.object_value === undefined
+          ? ""
+          : formatClaimValue(node.object_value);
+      const label = `${node.predicate.replace(/_/g, " ")}${val ? `: ${val}` : ""}`.slice(0, 30);
+
+      return {
+        id: node.claim_id,
+        cx: pt.cx,
+        cy: pt.cy,
+        r: 5.5 + prob * 2.5,
+        color: meta.color,
+        label,
+        status: node.status,
+        visibleAtView: node.visible_at_view,
+        probability: prob,
+      };
+    });
+
+    const nodeMap = new Map(pNodes.map((n) => [n.id, n]));
+    const pEdges: PositionedEdge[] = [];
+    edges.forEach((edge, idx) => {
+      const src = nodeMap.get(edge.src_id);
+      const dst = nodeMap.get(edge.dst_id);
+      if (!src || !dst) return;
+      pEdges.push({
+        id: edge.id || `${edge.src_id}_${edge.edge_type}_${edge.dst_id}_${idx}`,
+        src: src.id,
+        dst: dst.id,
+        x1: src.cx,
+        y1: src.cy,
+        x2: dst.cx,
+        y2: dst.cy,
+        color: getEdgeColor(edge.edge_type, isDark),
+        width: edge.edge_type === "CONTRADICTS" || edge.edge_type === "INVALIDATES" ? 2 : 1.25,
+        edgeType: edge.edge_type,
+      });
+    });
+
+    return { positionedNodes: pNodes, positionedEdges: pEdges };
   }, [nodes, edges, isDark]);
 
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    if (!canCreateWebGL2()) {
-      setUseSvgFallback(true);
-      return;
-    }
-
-    if (nodes.length === 0) {
-      if (sigmaRef.current) {
-        sigmaRef.current.kill();
-        sigmaRef.current = null;
-      }
-      return;
-    }
-
-    let instance: Sigma<NodeAttrs, EdgeAttrs> | null = null;
-    try {
-      instance = new Sigma<NodeAttrs, EdgeAttrs>(layoutData.graph, container, {
-        settings: {
-          allowInvalidContainer: true,
-          renderLabels: true,
-          renderEdgeLabels: false,
-          labelRenderedSizeThreshold: 8,
-          labelDensity: 0.45,
-          minCameraRatio: 0.25,
-          maxCameraRatio: 4,
-        },
-        styles: {
-          nodes: {
-            ...DEFAULT_STYLES.nodes,
-            labelColor: isDark ? "#F3F4F6" : "#14171C",
-            backdropColor: isDark ? "#14171F" : "#FFFFFF",
-            backdropBorderColor: isDark ? "#272C39" : "#E5E7EB",
-            backdropBorderWidth: 1,
-            backdropPadding: 4,
-            backdropCornerRadius: 4,
-          },
-          edges: {
-            ...DEFAULT_STYLES.edges,
-            labelColor: isDark ? "#9CA3AF" : "#5B616E",
-          },
-        },
-        nodeReducer: (key, data, attrs) => {
-          const isSelected = selectedRef.current === key;
-          const hl = highlightedRef.current;
-          const hasHighlights = Boolean(hl && hl.size > 0);
-          const isTouchedInTurn = hasHighlights && hl!.has(key);
-          const dimByView = !attrs.visibleAtView;
-
-          return {
-            ...data,
-            color: isSelected
-              ? isDark
-                ? "#3B82F6"
-                : "#1D4ED8"
-              : attrs.color,
-            size: isSelected || isTouchedInTurn ? attrs.size + 4 : attrs.size,
-            opacity: dimByView ? 0.25 : hasHighlights ? (isTouchedInTurn || isSelected ? 1 : 0.42) : 1,
-            labelColor: isSelected || isTouchedInTurn ? (isDark ? "#60A5FA" : "#1D4ED8") : (isDark ? "#E5E7EB" : "#14171C"),
-            labelVisibility: isSelected || isTouchedInTurn ? "visible" : "auto",
-            zIndex: isSelected ? 10 : isTouchedInTurn ? 6 : attrs.visibleAtView ? 2 : 0,
-            cursor: "pointer",
-          };
-        },
-        edgeReducer: (_key, data, attrs) => {
-          return {
-            ...data,
-            color: attrs.color,
-            size: attrs.size,
-            opacity: 0.78,
-          };
-        },
-      });
-
-      instance.on("clickNode", ({ node }) => {
-        onSelectRef.current(node);
-      });
-
-      sigmaRef.current = instance;
-      setUseSvgFallback(false);
-    } catch {
-      setUseSvgFallback(true);
-      if (instance) {
-        instance.kill();
-      }
-      sigmaRef.current = null;
-    }
-
-    return () => {
-      if (instance) {
-        instance.kill();
-      }
-      if (sigmaRef.current === instance) {
-        sigmaRef.current = null;
-      }
-    };
-  }, [layoutData, nodes.length, isDark]);
-
-  useEffect(() => {
-    if (sigmaRef.current) {
-      sigmaRef.current.refresh();
-    }
-  }, [selectedClaimId, highlightedIds]);
-
-  function handleZoom(factor: number) {
-    if (useSvgFallback) {
-      setSvgZoom((prev) => Math.max(0.5, Math.min(2.8, prev * factor)));
-      return;
-    }
-    const cam = sigmaRef.current?.getCamera();
-    if (!cam) return;
-    if (factor > 1) {
-      void cam.zoomIn({ duration: 180 });
-    } else {
-      void cam.zoomOut({ duration: 180 });
-    }
-  }
-
-  function handleResetCamera() {
-    if (useSvgFallback) {
-      setSvgZoom(1);
-      return;
-    }
-    const cam = sigmaRef.current?.getCamera();
-    if (!cam) return;
-    void cam.reset({ duration: 220 });
-  }
-
-  const svgProjection = useMemo(() => {
-    const pts = layoutData.positionedNodes;
-    if (pts.length === 0) {
-      return { map: new Map<string, { cx: number; cy: number }>() };
-    }
-    let minX = pts[0].x;
-    let maxX = pts[0].x;
-    let minY = pts[0].y;
-    let maxY = pts[0].y;
-    for (const p of pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
-    }
-    const spanX = Math.max(1, maxX - minX);
-    const spanY = Math.max(1, maxY - minY);
-    const map = new Map<string, { cx: number; cy: number }>();
-    for (const p of pts) {
-      const cx = 65 + ((p.x - minX) / spanX) * 650;
-      const cy = 45 + ((p.y - minY) / spanY) * 330;
-      map.set(p.id, { cx, cy });
-    }
-    return { map };
-  }, [layoutData.positionedNodes]);
-
   const hasHighlights = Boolean(highlightedIds && highlightedIds.size > 0);
+  const focusId = hoveredId ?? selectedClaimId;
+  const connectedIds = useMemo(() => {
+    const s = new Set<string>();
+    if (!focusId) return s;
+    s.add(focusId);
+    for (const e of positionedEdges) {
+      if (e.src === focusId) s.add(e.dst);
+      if (e.dst === focusId) s.add(e.src);
+    }
+    return s;
+  }, [focusId, positionedEdges]);
 
   return (
-    <div className="relative h-full w-full min-h-[280px] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hover)]">
+    <div className="relative h-full w-full min-h-[260px] overflow-hidden bg-[var(--bg-canvas)]">
       {nodes.length === 0 ? (
-        <div className="flex h-full min-h-[280px] items-center justify-center p-8 text-center text-xs text-[var(--ink-secondary)]">
-          Your knowledge graph grows live here as you talk with MemoryMesh on the left.
-        </div>
-      ) : useSvgFallback ? (
-        <div className="relative h-full w-full min-h-[280px]">
-          <svg
-            viewBox="0 0 800 420"
-            className="h-full w-full select-none"
-            role="img"
-            aria-label="Live Memory Graph View"
-          >
-            <g transform={`translate(${400 * (1 - svgZoom)}, ${210 * (1 - svgZoom)}) scale(${svgZoom})`}>
-              {layoutData.positionedEdges.map((edge) => {
-                const s = svgProjection.map.get(edge.src);
-                const t = svgProjection.map.get(edge.dst);
-                if (!s || !t) return null;
-                return (
-                  <line
-                    key={edge.id}
-                    x1={s.cx}
-                    y1={s.cy}
-                    x2={t.cx}
-                    y2={t.cy}
-                    stroke={edge.color}
-                    strokeOpacity={0.75}
-                    strokeWidth={edge.size}
-                  />
-                );
-              })}
-
-              {layoutData.positionedNodes.map((node) => {
-                const pt = svgProjection.map.get(node.id);
-                if (!pt) return null;
-                const isSelected = selectedClaimId === node.id;
-                const isTouched = hasHighlights && highlightedIds!.has(node.id);
-                const r = Math.max(5.5, node.size * 0.95);
-                return (
-                  <g
-                    key={node.id}
-                    className="cursor-pointer"
-                    onClick={() => onSelectClaim(node.id)}
-                  >
-                    {isSelected || isTouched ? (
-                      <circle
-                        cx={pt.cx}
-                        cy={pt.cy}
-                        r={r + 5}
-                        fill="none"
-                        stroke={isSelected ? "#3B82F6" : "#10B981"}
-                        strokeWidth={isSelected ? 2 : 1.5}
-                      />
-                    ) : null}
-                    <circle
-                      cx={pt.cx}
-                      cy={pt.cy}
-                      r={r}
-                      fill={isSelected ? "#3B82F6" : node.color}
-                      fillOpacity={node.visibleAtView ? (hasHighlights && !isTouched && !isSelected ? 0.45 : 0.92) : 0.25}
-                      stroke={isDark ? "#14171F" : "#FFFFFF"}
-                      strokeWidth={1.5}
-                    />
-                    {(node.visibleAtView || isSelected || isTouched) ? (
-                      <text
-                        x={pt.cx + r + 5}
-                        y={pt.cy + 3}
-                        className="text-[9.5px] font-medium"
-                        fill={
-                          isSelected || isTouched
-                            ? isDark
-                              ? "#60A5FA"
-                              : "#1D4ED8"
-                            : isDark
-                              ? "#D1D5DB"
-                              : "#374151"
-                        }
-                      >
-                        {node.label.slice(0, 26)}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
+        <div className="flex h-full min-h-[260px] items-center justify-center p-8 text-center text-xs text-[var(--ink-muted)]">
+          Facts and relationships appear here live as you chat.
         </div>
       ) : (
-        <div ref={containerRef} className="h-full w-full min-h-[280px]" />
+        <svg
+          viewBox="0 0 800 420"
+          className="h-full w-full select-none"
+          role="img"
+          aria-label="Live Memory Graph View"
+        >
+          <defs>
+            <marker
+              id="mm-arrow"
+              viewBox="0 0 10 10"
+              refX="14"
+              refY="5"
+              markerWidth="5"
+              markerHeight="5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 8 5 L 0 9 z" fill={isDark ? "#52525B" : "#A1A1AA"} />
+            </marker>
+          </defs>
+
+          <g transform={`translate(${400 * (1 - zoom)}, ${210 * (1 - zoom)}) scale(${zoom})`}>
+            {/* Edges */}
+            {positionedEdges.map((edge) => {
+              const isRelated = focusId ? edge.src === focusId || edge.dst === focusId : false;
+              const dimmed = focusId !== null && !isRelated;
+              return (
+                <line
+                  key={edge.id}
+                  x1={edge.x1}
+                  y1={edge.y1}
+                  x2={edge.x2}
+                  y2={edge.y2}
+                  stroke={edge.color}
+                  strokeOpacity={dimmed ? 0.18 : isRelated ? 0.95 : 0.65}
+                  strokeWidth={isRelated ? edge.width + 0.6 : edge.width}
+                  markerEnd="url(#mm-arrow)"
+                />
+              );
+            })}
+
+            {/* Nodes */}
+            {positionedNodes.map((node, idx) => {
+              const isSelected = selectedClaimId === node.id;
+              const isHovered = hoveredId === node.id;
+              const isTouched = hasHighlights && highlightedIds!.has(node.id);
+              const isConnected = focusId !== null && connectedIds.has(node.id);
+              const dimmed =
+                !node.visibleAtView ||
+                (hoveredId !== null && !isConnected) ||
+                (!hoveredId && hasHighlights && !isTouched && !isSelected);
+
+              const showLabel =
+                isSelected ||
+                isHovered ||
+                isTouched ||
+                node.status === "DISPUTED" ||
+                node.status === "STALE_DEPENDENCY" ||
+                (positionedNodes.length <= 22 && idx % 2 === 0);
+
+              const r = isSelected || isHovered ? node.r + 3 : isTouched ? node.r + 1.5 : node.r;
+
+              return (
+                <g
+                  key={node.id}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoveredId(node.id)}
+                  onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
+                  onClick={() => onSelectClaim(node.id)}
+                >
+                  {isSelected || isTouched ? (
+                    <circle
+                      cx={node.cx}
+                      cy={node.cy}
+                      r={r + 4.5}
+                      fill="none"
+                      stroke={isSelected ? (isDark ? "#FAFAFA" : "#111113") : node.color}
+                      strokeOpacity={0.45}
+                      strokeWidth={1.5}
+                    />
+                  ) : null}
+                  <circle
+                    cx={node.cx}
+                    cy={node.cy}
+                    r={r}
+                    fill={node.color}
+                    fillOpacity={dimmed ? 0.28 : 0.95}
+                    stroke={isDark ? "#09090B" : "#FFFFFF"}
+                    strokeWidth={1.5}
+                  >
+                    <title>{node.label}</title>
+                  </circle>
+
+                  {showLabel ? (
+                    <text
+                      x={node.cx}
+                      y={node.cy - r - 6}
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={isSelected || isHovered || isTouched ? 600 : 400}
+                      opacity={dimmed ? 0.35 : 0.92}
+                      stroke={isDark ? "#09090B" : "#FAFAFA"}
+                      strokeWidth={3.5}
+                      paintOrder="stroke"
+                      fill={
+                        isSelected || isHovered
+                          ? isDark
+                            ? "#FAFAFA"
+                            : "#111113"
+                          : isDark
+                            ? "#D4D4D8"
+                            : "#3F3F46"
+                      }
+                    >
+                      {node.label.slice(0, 26)}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+          </g>
+        </svg>
       )}
 
       {nodes.length > 0 ? (
-        <div className="absolute right-2.5 top-2.5 z-10 flex flex-col gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 p-1 shadow-xs">
+        <div className="absolute right-3 top-3 z-10 flex flex-col gap-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 p-0.5">
           <button
             type="button"
             title="Zoom in"
             aria-label="Zoom in graph"
-            onClick={() => handleZoom(1.25)}
+            onClick={() => setZoom((z) => Math.min(2.6, Number((z * 1.2).toFixed(2))))}
             className="rounded p-1 text-[var(--ink-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -432,16 +396,16 @@ export function EpistemicGraphSigmaInner({
             type="button"
             title="Zoom out"
             aria-label="Zoom out graph"
-            onClick={() => handleZoom(0.8)}
+            onClick={() => setZoom((z) => Math.max(0.6, Number((z / 1.2).toFixed(2))))}
             className="rounded p-1 text-[var(--ink-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
-            title="Reset camera"
+            title="Reset zoom"
             aria-label="Reset graph camera"
-            onClick={handleResetCamera}
+            onClick={() => setZoom(1)}
             className="rounded p-1 text-[var(--ink-secondary)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
           >
             <Maximize2 className="h-3.5 w-3.5" />

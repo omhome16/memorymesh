@@ -1,15 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  AlertTriangle,
-  BarChart3,
-  Clock,
-  Eye,
-  GitCompare,
-  Play,
-  ShieldCheck,
-} from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { compareRagBaseline } from "@/lib/api";
 import { formatClaimValue, getStatusMeta } from "@/lib/epistemic";
 import type {
@@ -62,22 +54,22 @@ const COMPARE_PRESETS: {
   entities: string[];
 }[] = [
   {
-    label: "Prod Python Runtime",
-    query: "What Python runtime does Server A use in prod?",
-    frame: { env: "prod" },
-    entities: ["Server A"],
+    label: "City & Primary Email",
+    query: "Where do I live and what is my primary email?",
+    frame: {},
+    entities: ["Alex", "Work Account"],
   },
   {
-    label: "Travel Diet",
-    query: "What is the Founder's dietary preference during international travel?",
-    frame: { domain: "personal", context: "intl_travel" },
-    entities: ["Founder"],
+    label: "Travel vs Home Diet",
+    query: "What food do I eat while traveling?",
+    frame: { context: "travel" },
+    entities: ["Alex"],
   },
   {
-    label: "Checkout Launch",
-    query: "Is Checkout v4.2 ready for launch?",
-    frame: { env: "prod" },
-    entities: ["Checkout v4.2 Launch Checklist"],
+    label: "Dinner Transfer Plan",
+    query: "Is my Dinner Transfer Plan ready?",
+    frame: { context: "trip" },
+    entities: ["Dinner Transfer Plan"],
   },
 ];
 
@@ -105,16 +97,13 @@ export function StateProofTray({
   isDark,
 }: StateProofTrayProps) {
   const [compareInput, setCompareInput] = useState(
-    "What Python runtime does Server A use in prod?",
+    "Where do I live and what is my primary email?",
   );
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [timeSubView, setTimeSubView] = useState<"time" | "bench">("time");
 
-  const activeCount = nodes.filter((n) => n.status === "ACTIVE").length;
-  const staleCount = nodes.filter((n) => n.status === "STALE_DEPENDENCY").length;
-  const disputedCount = nodes.filter((n) => n.status === "DISPUTED").length;
-  const blockedCount = nodes.filter((n) => n.status === "REJECTED").length;
+  const conflictCount = conflicts?.disputed_clusters.length ?? 0;
 
   async function handleRunCompare(
     query: string,
@@ -143,92 +132,91 @@ export function StateProofTray({
 
   return (
     <section
-      aria-label="Live Memory State and Inspector"
-      className="flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm"
+      aria-label="Details and Verification"
+      className="flex min-h-0 flex-1 flex-col bg-[var(--bg-surface)]"
     >
-      {/* Top Status Strip & Tray Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2">
-        {/* Live State Counters */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300 tabular-nums">
-            <ShieldCheck className="h-3 w-3" />
-            {activeCount} Active
-          </span>
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium tabular-nums ${
-              staleCount > 0
-                ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
-            }`}
-          >
-            {staleCount} At Risk
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              const firstConflictId =
-                conflicts?.disputed_claims[0]?.claim_id ??
-                conflicts?.disputed_clusters[0]?.claims[0]?.claim_id;
-              if (firstConflictId) onSelectClaim(firstConflictId);
-              onTabChange("inspector");
-            }}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium transition tabular-nums ${
-              disputedCount > 0
-                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25"
-                : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
-            }`}
-          >
-            {disputedCount > 0 ? <AlertTriangle className="h-3 w-3" /> : null}
-            {disputedCount} Conflict
-          </button>
-          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-medium text-[var(--ink-secondary)] tabular-nums">
-            {blockedCount} Blocked
-          </span>
-        </div>
-
-        {/* Bottom Dock Navigation */}
-        <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] p-0.5">
+      {/* Clean Flush Tab Bar */}
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4">
+        <div className="flex items-center gap-5">
           <button
             type="button"
             onClick={() => onTabChange("inspector")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`relative flex h-10 items-center gap-1.5 text-xs font-medium transition ${
               activeTab === "inspector"
-                ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                ? "text-[var(--ink-primary)]"
                 : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            <Eye className="h-3.5 w-3.5" />
-            Inspector
+            <span>Inspector</span>
+            {conflictCount > 0 ? (
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+            ) : null}
+            {activeTab === "inspector" ? (
+              <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ink-primary)]" />
+            ) : null}
           </button>
+
           <button
             type="button"
             onClick={() => onTabChange("compare")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`relative flex h-10 items-center text-xs font-medium transition ${
               activeTab === "compare"
-                ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                ? "text-[var(--ink-primary)]"
                 : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            <GitCompare className="h-3.5 w-3.5" />
-            vs Naive RAG
+            <span>Compare vs RAG</span>
+            {activeTab === "compare" ? (
+              <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ink-primary)]" />
+            ) : null}
           </button>
+
           <button
             type="button"
             onClick={() => onTabChange("time")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`relative flex h-10 items-center text-xs font-medium transition ${
               activeTab === "time"
-                ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                ? "text-[var(--ink-primary)]"
                 : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            <Clock className="h-3.5 w-3.5" />
-            Time &amp; Lab
+            <span>Time &amp; Benchmarks</span>
+            {activeTab === "time" ? (
+              <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ink-primary)]" />
+            ) : null}
           </button>
         </div>
+
+        {activeTab === "time" ? (
+          <div className="flex items-center gap-3 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setTimeSubView("time")}
+              className={`font-medium transition ${
+                timeSubView === "time"
+                  ? "text-[var(--ink-primary)]"
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              Past Dates
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimeSubView("bench")}
+              className={`font-medium transition ${
+                timeSubView === "bench"
+                  ? "text-[var(--ink-primary)]"
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              MeshBench
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      {/* Scrollable Bottom Tray Body */}
-      <div className="flex-1 overflow-y-auto p-3.5">
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-4">
         {activeTab === "inspector" ? (
           <DecisionInspector
             history={selectedHistory}
@@ -244,7 +232,7 @@ export function StateProofTray({
         {activeTab === "compare" ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-3">
                 {COMPARE_PRESETS.map((p) => (
                   <button
                     key={p.label}
@@ -253,55 +241,54 @@ export function StateProofTray({
                       setCompareInput(p.query);
                       void handleRunCompare(p.query, p.frame, p.entities);
                     }}
-                    className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)]/40 hover:text-[var(--ink-primary)]"
+                    className="text-[11px] font-medium text-[var(--ink-secondary)] underline decoration-[var(--border-hairline)] underline-offset-4 transition hover:text-[var(--ink-primary)]"
                   >
                     {p.label}
                   </button>
                 ))}
               </div>
-              <div className="flex gap-1.5">
+              <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={compareInput}
                   onChange={(e) => setCompareInput(e.target.value)}
-                  placeholder="Compare any query..."
-                  className="w-52 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
+                  placeholder="Compare any query…"
+                  className="w-56 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
                 />
                 <button
                   type="button"
                   disabled={compareLoading || !compareInput.trim()}
                   onClick={() => void handleRunCompare(compareInput)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--ink-primary)] px-2.5 py-1 text-xs font-medium text-[var(--bg-surface)] transition hover:opacity-85 disabled:opacity-40"
                 >
-                  <Play className="h-3 w-3" />
-                  {compareLoading ? "Testing..." : "Compare"}
+                  {compareLoading ? "Testing…" : "Compare"}
+                  <ArrowRight className="h-3 w-3" />
                 </button>
               </div>
             </div>
 
             {compareError ? (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-2.5 text-xs text-rose-600 dark:text-rose-400">
                 {compareError}
               </div>
             ) : null}
 
             {latestRagCompare ? (
               <div className="grid gap-3 md:grid-cols-2">
-                {/* MemoryMesh Column */}
-                <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                      MemoryMesh (Verified Only)
+                <div className="space-y-2 rounded-xl border border-emerald-500/30 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[var(--ink-primary)]">
+                      MemoryMesh
                     </span>
-                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <span className="font-mono text-[11px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums">
                       {latestRagCompare.memorymesh.leak_count} leaks
                     </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--ink-primary)]">
+                  <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
                     {latestRagCompare.memorymesh.synthesized_answer ||
-                      "Only current verified claims returned."}
+                      "Only verified current facts returned."}
                   </p>
-                  <div className="space-y-1">
+                  <div className="space-y-1 pt-1">
                     {latestRagCompare.memorymesh.claims.slice(0, 3).map((rc) => {
                       const meta = getStatusMeta(rc.claim.status);
                       return (
@@ -312,13 +299,13 @@ export function StateProofTray({
                             onSelectClaim(rc.claim.claim_id);
                             onTabChange("inspector");
                           }}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-left text-[11px]"
+                          className="flex w-full items-center justify-between gap-2 rounded-md border border-[var(--border-hairline)] px-2.5 py-1.5 text-left text-[11px] transition hover:bg-[var(--bg-hover)]"
                         >
                           <span className="truncate text-[var(--ink-primary)]">
                             {rc.claim.surface_text ||
                               `${rc.claim.predicate}: ${formatClaimValue(rc.claim.object_value)}`}
                           </span>
-                          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium ${meta.badgeClass}`}>
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--ink-muted)]">
                             {meta.shortLabel}
                           </span>
                         </button>
@@ -327,36 +314,35 @@ export function StateProofTray({
                   </div>
                 </div>
 
-                {/* Naive RAG Column */}
-                <div className="space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                <div className="space-y-2 rounded-xl border border-rose-500/30 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[var(--ink-primary)]">
                       Naive Vector RAG
                     </span>
-                    <span className="rounded-full bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300">
-                      {latestRagCompare.naive_rag.total_leaks} stale/wrong leaks
+                    <span className="font-mono text-[11px] font-medium text-rose-600 dark:text-rose-400 tabular-nums">
+                      {latestRagCompare.naive_rag.total_leaks} leaks
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
                     {latestRagCompare.naive_rag.synthesized_answer ||
-                      "Top-k similarity blends old, scoped, and rejected statements."}
+                      "Blends unverified rumors and outdated facts."}
                   </p>
-                  <div className="space-y-1">
+                  <div className="space-y-1 pt-1">
                     {latestRagCompare.naive_rag.results.slice(0, 3).map((item, idx) => {
                       const leaked = item.is_stale_or_rejected_leak || item.is_wrong_frame_leak;
                       return (
                         <div
                           key={`${item.episode_id}_${idx}`}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px]"
+                          className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px]"
                         >
                           <span className="truncate text-[var(--ink-secondary)]">
                             {item.text || `${item.subject}: ${item.value}`}
                           </span>
                           <span
-                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
+                            className={`shrink-0 font-mono text-[10px] ${
                               leaked
-                                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                                : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-[var(--ink-muted)]"
                             }`}
                           >
                             {leaked ? "Leaked" : "Valid"}
@@ -368,64 +354,35 @@ export function StateProofTray({
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-[var(--border-hairline)] p-6 text-center text-xs text-[var(--ink-secondary)]">
-                Run Turn 3 in the chat or click <strong className="text-[var(--ink-primary)]">Compare</strong> above to test MemoryMesh against standard Naive RAG.
+              <div className="rounded-xl border border-dashed border-[var(--border-hairline)] p-6 text-center text-xs text-[var(--ink-muted)]">
+                Run Step 3 of the demo or click Compare above to see MemoryMesh vs. standard Naive RAG.
               </div>
             )}
           </div>
         ) : null}
 
         {activeTab === "time" ? (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setTimeSubView("time")}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                  timeSubView === "time"
-                    ? "bg-[var(--ink-primary)] text-[var(--bg-surface)]"
-                    : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <Clock className="h-3 w-3" />
-                Time-Travel Check
-              </button>
-              <button
-                type="button"
-                onClick={() => setTimeSubView("bench")}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                  timeSubView === "bench"
-                    ? "bg-[var(--ink-primary)] text-[var(--bg-surface)]"
-                    : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <BarChart3 className="h-3 w-3" />
-                MeshBench &amp; Health
-              </button>
-            </div>
-
-            {timeSubView === "time" ? (
-              <BiTemporalPlane
-                nodes={nodes}
-                sampleQueries={sampleQueries}
-                activeTValid={activeTValid}
-                activeTTx={activeTTx}
-                isDark={isDark}
-                onApplyTimeTravel={onApplyTimeTravel}
-                onSelectClaim={(cid) => {
-                  onSelectClaim(cid);
-                  onTabChange("inspector");
-                }}
-              />
-            ) : (
-              <MeshBenchLab
-                telemetry={telemetry}
-                benchmarkReport={benchmarkReport}
-                onBenchmarkComplete={onBenchmarkComplete}
-                onRefreshTelemetry={onRefreshTelemetry}
-              />
-            )}
-          </div>
+          timeSubView === "time" ? (
+            <BiTemporalPlane
+              nodes={nodes}
+              sampleQueries={sampleQueries}
+              activeTValid={activeTValid}
+              activeTTx={activeTTx}
+              isDark={isDark}
+              onApplyTimeTravel={onApplyTimeTravel}
+              onSelectClaim={(cid) => {
+                onSelectClaim(cid);
+                onTabChange("inspector");
+              }}
+            />
+          ) : (
+            <MeshBenchLab
+              telemetry={telemetry}
+              benchmarkReport={benchmarkReport}
+              onBenchmarkComplete={onBenchmarkComplete}
+              onRefreshTelemetry={onRefreshTelemetry}
+            />
+          )
         ) : null}
       </div>
     </section>
