@@ -1,8 +1,9 @@
-"""End-to-end Playwright verification for the MemoryMesh Mission Control Next.js UI."""
+"""End-to-end Playwright verification for the MemoryMesh Split-Screen Multi-Turn UI."""
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -14,6 +15,16 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT / "apps" / "web"
+
+
+def _kill_port(port: int) -> None:
+    if os.name != "nt":
+        return
+    ps_cmd = (
+        f"Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue | "
+        "ForEach-Object { if ($_.OwningProcess -gt 0) { taskkill /F /T /PID $_.OwningProcess 2>$null | Out-Null } }"
+    )
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True)
 
 
 def _wait_http_ok(url: str, timeout_s: float = 45.0) -> None:
@@ -47,8 +58,11 @@ def _terminate_tree(proc: subprocess.Popen[bytes]) -> None:
         proc.kill()
 
 
-def test_mission_control_workbench_e2e():
-    """Verify full MemoryMesh UI against live FastAPI backend with 14-event demo, tamper check, and tabs."""
+def test_split_screen_multi_turn_workbench_e2e():
+    """Verify split-screen multi-turn chat, live tool calls, graph views, dark mode, conflict resolution, and tamper check."""
+    for port in (8000, 3000):
+        _kill_port(port)
+
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
     env["TRANSFORMERS_NO_TF"] = "1"
@@ -88,33 +102,51 @@ def test_mission_control_workbench_e2e():
 
             page.goto("http://localhost:3000", wait_until="domcontentloaded")
             page.get_by_text("Ledger Verified").wait_for(timeout=20000)
-            load_btn = page.get_by_role("banner").get_by_role("button", name="Load Companion Demo (14)")
-            expect(load_btn).to_be_enabled(timeout=20000)
 
-            # 1. Run 14-event Companion Demo
-            load_btn.click()
-            expect(load_btn).to_be_enabled(timeout=30000)
-            page.get_by_role("button", name="Active Memories (").wait_for(timeout=15000)
-            page.get_by_role("button", name="Needs Review (").wait_for(timeout=15000)
+            # 1. Play full 7-turn multi-turn conversation in left pane & verify tool calls render
+            play_btn = page.get_by_role("button", name="Play 7-Turn Demo")
+            expect(play_btn).to_be_enabled(timeout=20000)
+            play_btn.click()
+            page.get_by_text("All 7 Turns Complete").wait_for(timeout=60000)
+            page.get_by_text("Save & Verify Memory").first.wait_for(timeout=10000)
 
-            # 2. Tamper simulation & cryptographic detection
-            tamper_btn = page.get_by_role("banner").get_by_role("button", name="Simulate Tamper")
-            expect(tamper_btn).to_be_enabled(timeout=10000)
-            tamper_btn.click()
-            page.get_by_text("CRYPTOGRAPHIC TAMPER DETECTED").wait_for(timeout=15000)
+            # 2. Send a live follow-up message in the multi-turn chat composer
+            chat_input = page.get_by_label("Chat message input")
+            chat_input.fill("What Python runtime does Server A use in prod?")
+            page.get_by_label("Send message").click()
+            page.get_by_text("Search Verified Memory").first.wait_for(timeout=45000)
 
-            restore_btn = page.get_by_role("banner").get_by_role("button", name="Restore DB")
-            expect(restore_btn).to_be_enabled(timeout=10000)
-            restore_btn.click()
-            page.get_by_text("CRYPTOGRAPHIC TAMPER DETECTED").wait_for(state="detached", timeout=15000)
+            # 3. Toggle Dark Mode cleanly
+            theme_btn = page.get_by_role("button", name="Switch to dark mode")
+            theme_btn.click()
+            expect(page.locator("html")).to_have_class(re.compile(r"\bdark\b"))
 
-            # 3. Switch across all 4 clean workspace tabs
-            page.get_by_role("button", name="Memory Map").click()
-            page.get_by_role("button", name="Blast-Radius DAG").click()
-            page.get_by_role("button", name="Time Machine").click()
-            page.get_by_text("2D Time Machine").wait_for(timeout=10000)
-            page.get_by_role("button", name="Benchmarks").click()
-            page.get_by_text("Accuracy & Leak Benchmarks").wait_for(timeout=10000)
+            # 4. Resolve EU Service conflict in Inspector
+            page.get_by_role("button", name="1 Conflict Waiting").click()
+            accept_btn = page.get_by_role("button", name="Accept 180 days (eu_policy_sec)").first
+            expect(accept_btn).to_be_enabled(timeout=10000)
+            accept_btn.click()
+            accept_btn.wait_for(state="detached", timeout=15000)
+
+            # 5. Switch Top Graph to Impact Flow & Bottom Tray across vs Naive RAG and Time & Lab
+            page.get_by_role("button", name="Impact Flow", exact=True).click()
+            page.get_by_role("button", name="Simulate What Breaks").wait_for(timeout=10000)
+            page.get_by_role("button", name="Memory Map", exact=True).click()
+
+            page.get_by_role("button", name="vs Naive RAG", exact=True).click()
+            page.get_by_text("Naive Vector RAG").first.wait_for(timeout=10000)
+
+            page.get_by_role("button", name="Time & Lab", exact=True).click()
+            page.get_by_text("2D Time-Travel Check").wait_for(timeout=10000)
+            page.get_by_role("button", name="MeshBench & Health", exact=True).click()
+            page.get_by_role("button", name="Run MeshBench").wait_for(timeout=10000)
+
+            # 6. Tamper simulation & restore from header pill
+            page.get_by_role("banner").get_by_role("button", name="Ledger Verified").click()
+            tampered_btn = page.get_by_role("banner").get_by_role("button", name="Tamper Detected · Click to Restore")
+            tampered_btn.wait_for(timeout=15000)
+            tampered_btn.click()
+            page.get_by_role("banner").get_by_role("button", name="Ledger Verified").wait_for(timeout=15000)
 
             assert not page_errors, f"Uncaught page errors: {page_errors}"
             assert not server_5xx, f"Server 5xx errors: {server_5xx}"
@@ -122,3 +154,5 @@ def test_mission_control_workbench_e2e():
     finally:
         _terminate_tree(web_proc)
         _terminate_tree(api_proc)
+        for port in (8000, 3000):
+            _kill_port(port)

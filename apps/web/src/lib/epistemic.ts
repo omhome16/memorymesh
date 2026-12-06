@@ -21,43 +21,49 @@ const STATUS_META_MAP: Record<ClaimStatus, StatusMeta> = {
     label: "Active",
     shortLabel: "Active",
     color: "#0F766E",
-    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    dotClass: "bg-emerald-600",
+    badgeClass:
+      "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+    dotClass: "bg-emerald-600 dark:bg-emerald-400",
   },
   SUPERSEDED: {
-    label: "Superseded",
+    label: "Old",
     shortLabel: "Old",
     color: "#64748B",
-    badgeClass: "bg-slate-100 text-slate-600 border-slate-200",
+    badgeClass:
+      "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-700/30 dark:text-slate-300 dark:border-slate-600/40",
     dotClass: "bg-slate-400",
   },
   MODIFIED: {
     label: "Updated",
     shortLabel: "Updated",
     color: "#1D4ED8",
-    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
-    dotClass: "bg-blue-600",
+    badgeClass:
+      "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
+    dotClass: "bg-blue-600 dark:bg-blue-400",
   },
   STALE_DEPENDENCY: {
-    label: "Needs Re-Check",
-    shortLabel: "Stale",
-    color: "#B45309",
-    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
-    dotClass: "bg-amber-600",
+    label: "At Risk",
+    shortLabel: "At Risk",
+    color: "#D97706",
+    badgeClass:
+      "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
+    dotClass: "bg-amber-600 dark:bg-amber-400",
   },
   DISPUTED: {
-    label: "Disputed",
+    label: "Conflict",
     shortLabel: "Conflict",
-    color: "#BE123C",
-    badgeClass: "bg-rose-50 text-rose-800 border-rose-200",
-    dotClass: "bg-rose-600",
+    color: "#E11D48",
+    badgeClass:
+      "bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+    dotClass: "bg-rose-600 dark:bg-rose-400",
   },
   REJECTED: {
     label: "Blocked",
     shortLabel: "Blocked",
-    color: "#B91C1C",
-    badgeClass: "bg-red-50 text-red-700 border-red-200",
-    dotClass: "bg-red-600",
+    color: "#DC2626",
+    badgeClass:
+      "bg-red-50 text-red-700 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/30",
+    dotClass: "bg-red-600 dark:bg-red-400",
   },
 };
 
@@ -65,47 +71,56 @@ const ACTION_META_MAP: Record<ActionType, { label: string; color: string; badgeC
   ADD: {
     label: "Added",
     color: "#0F766E",
-    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    badgeClass:
+      "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
   },
   REPLACE: {
     label: "Replaced",
     color: "#1D4ED8",
-    badgeClass: "bg-blue-50 text-blue-800 border-blue-200",
+    badgeClass:
+      "bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
   },
   MODIFY: {
     label: "Updated",
     color: "#1D4ED8",
-    badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+    badgeClass:
+      "bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30",
   },
   COEXIST: {
-    label: "Scoped",
-    color: "#6D28D9",
-    badgeClass: "bg-violet-50 text-violet-800 border-violet-200",
+    label: "Separate Context",
+    color: "#7C3AED",
+    badgeClass:
+      "bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30",
   },
   REJECT: {
     label: "Blocked",
-    color: "#B91C1C",
-    badgeClass: "bg-red-50 text-red-700 border-red-200",
+    color: "#DC2626",
+    badgeClass:
+      "bg-red-50 text-red-700 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/30",
   },
   DISPUTED: {
     label: "Conflict",
-    color: "#BE123C",
-    badgeClass: "bg-rose-50 text-rose-800 border-rose-200",
+    color: "#E11D48",
+    badgeClass:
+      "bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
   },
   CORROBORATE: {
     label: "Confirmed",
     color: "#0F766E",
-    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    badgeClass:
+      "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
   },
   RETRACT: {
     label: "Retracted",
-    color: "#C2410C",
-    badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
+    color: "#EA580C",
+    badgeClass:
+      "bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30",
   },
   REINSTATE: {
     label: "Restored",
     color: "#0F766E",
-    badgeClass: "bg-teal-50 text-teal-800 border-teal-200",
+    badgeClass:
+      "bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30",
   },
 };
 

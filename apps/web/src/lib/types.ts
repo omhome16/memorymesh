@@ -635,3 +635,39 @@ export interface SsePacket {
   timestamp: string;
   data: Record<string, unknown>;
 }
+
+export interface ChatToolCall {
+  id: string;
+  tool_name:
+    | "save_memory"
+    | "search_memory"
+    | "check_impact"
+    | "resolve_conflict"
+    | "compare_rag"
+    | "time_travel_check";
+  summary: string;
+  status: "ok" | "blocked" | "alert";
+  latency_ms: number;
+  arguments: Record<string, unknown>;
+  result: Record<string, unknown>;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  senderLabel?: string;
+  authorityLabel?: string;
+  turnLabel?: string;
+  toolCalls?: ChatToolCall[];
+  highlightedIds?: string[];
+  naiveRagComparison?: RagCompareResponse | null;
+}
+
+export interface ChatTurnResponse {
+  assistant_message: string;
+  tool_calls: ChatToolCall[];
+  highlighted_claim_ids: string[];
+  naive_rag_comparison: RagCompareResponse | null;
+  state_hash: string;
+}

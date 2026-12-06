@@ -547,3 +547,53 @@ async def test_llm_router_fenced_json_object_alias_and_async_methods(tmp_path: P
     answer = await router.asynthesize_answer("What is staging running?", [claim_b])
     assert "3.12" in answer
 
+
+def test_llm_router_chat_plan_and_reply(tmp_path: Path) -> None:
+    """plan_chat_turn and compose_chat_reply return typed multi-turn tool ops and replies."""
+    plan_json = json.dumps(
+        {
+            "operations": [
+                {
+                    "tool_name": "save_memory",
+                    "text": "Server A staging switched to Python 3.12",
+                    "scope": {"env": "staging"},
+                },
+                {
+                    "tool_name": "search_memory",
+                    "text": "What Python runtime is Server A running in staging?",
+                    "mode": "PRESENT",
+                    "scope": {"env": "staging"},
+                    "entities": ["Server A"],
+                },
+            ]
+        }
+    )
+    reply_json = json.dumps(
+        {"reply": "Saved Server A staging runtime as Python 3.12 (prod stays untouched)."}
+    )
+    groq_client = _FakeGroqClient([plan_json, reply_json])
+    settings = Settings(
+        _env_file=None,
+        groq_api_key="test-groq",
+        gemini_api_key="",
+        llm_cache_mode="live",
+        llm_cache_dir=str(tmp_path),
+    )
+    router = LLMRouter(settings=settings, groq_client=groq_client)
+
+    ops = router.plan_chat_turn(
+        "Server A staging switched to Python 3.12. What does it run now?",
+        history=[{"role": "user", "content": "Server A prod runs Python 3.10"}],
+        known_predicates=["runs_runtime"],
+    )
+    assert len(ops) == 2
+    assert ops[0].tool_name == "save_memory"
+    assert ops[1].tool_name == "search_memory"
+    assert ops[1].scope == {"env": "staging"}
+
+    reply = router.compose_chat_reply(
+        "Server A staging switched to Python 3.12.",
+        tool_results=[{"tool": "save_memory", "summary": "COEXIST · 1 fact(s)"}],
+    )
+    assert "3.12" in reply
+

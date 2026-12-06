@@ -870,6 +870,10 @@ class MemoryMeshEngine:
                     and _to_utc(new_claim.t_valid_start) > _to_utc(inc.t_valid_start)
                 )
 
+                was_accepted_incumbent = inc.status in (
+                    ClaimStatus.ACTIVE,
+                    ClaimStatus.STALE_DEPENDENCY,
+                )
                 closed_inc = inc.model_copy(
                     deep=True,
                     update={
@@ -880,9 +884,13 @@ class MemoryMeshEngine:
                 )
                 self.store.upsert_claim(closed_inc, functional=False)
 
-                if is_boundary_correction:
+                if is_boundary_correction and was_accepted_incumbent:
                     self._extend_predecessor_boundary(inc, new_claim.t_valid_start, now)
-                elif step.supersession_kind == "SUCCESSION" and _to_utc(new_claim.t_valid_start) > _to_utc(inc.t_valid_start):
+                elif (
+                    was_accepted_incumbent
+                    and step.supersession_kind == "SUCCESSION"
+                    and _to_utc(new_claim.t_valid_start) > _to_utc(inc.t_valid_start)
+                ):
                     inc_hist = inc.model_copy(
                         deep=True,
                         update={

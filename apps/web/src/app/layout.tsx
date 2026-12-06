@@ -24,9 +24,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MemoryMesh — Conflict-Aware AI Memory",
+  title: "MemoryMesh — AI Companion with Live Memory",
   description:
-    "Personal epistemic AI memory workspace with bi-temporal history, conflict resolution, and cryptographic auditability.",
+    "Personal AI companion with conflict-aware long-term memory, live knowledge graph, and cryptographic auditability.",
 };
 
 export default function RootLayout({
@@ -37,9 +37,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${plusJakarta.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-screen bg-[#F7F7F5] text-[#14171C] antialiased selection:bg-[#1D4ED8]/15 selection:text-[#1E3A8A]">
+      <body className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)] antialiased selection:bg-[#1D4ED8]/20">
         {children}
       </body>
     </html>

@@ -1,6 +1,7 @@
 import { buildGraphPath } from "./epistemic";
 import type {
   AuditVerifyResponse,
+  ChatTurnResponse,
   ClaimHistoryResponse,
   ConflictsResponse,
   GraphResponse,
@@ -201,4 +202,18 @@ export function runBenchmarks(payload?: {
 
 export function getTelemetry(): Promise<TelemetryResponse> {
   return requestJson<TelemetryResponse>("/v1/telemetry");
+}
+
+export function sendChatTurn(payload: {
+  message: string;
+  history: { role: "user" | "assistant"; content: string }[];
+  source_id?: string;
+  authority_tier?: string;
+  context_frame?: Record<string, string>;
+  t_ref?: string | null;
+}): Promise<ChatTurnResponse> {
+  return requestJson<ChatTurnResponse>("/v1/chat", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

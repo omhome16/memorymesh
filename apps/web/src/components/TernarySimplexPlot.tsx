@@ -9,9 +9,9 @@ interface TernarySimplexPlotProps {
   incumbentOpinion?: Opinion | null;
 }
 
-const WIDTH = 250;
-const HEIGHT = 188;
-const PAD = 26;
+const WIDTH = 240;
+const HEIGHT = 176;
+const PAD = 24;
 
 export function TernarySimplexPlot({
   opinion,
@@ -44,25 +44,21 @@ export function TernarySimplexPlot({
   const activePoint =
     hoveredTarget === "incumbent" && incumbent && incumbentOpinion
       ? {
-          title: "Previous belief",
           b: incumbent.normalized.b,
           d: incumbent.normalized.d,
           u: incumbent.normalized.u,
         }
       : {
-          title: "Current belief",
           b: primary.normalized.b,
           d: primary.normalized.d,
           u: primary.normalized.u,
         };
 
   return (
-    <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFBFD] p-3.5">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-semibold text-[#14171C]">
-          Confidence Triangle
-        </span>
-        <span className="font-mono text-xs font-semibold text-[#0F766E] tabular-nums">
+    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hover)] p-3">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-xs font-semibold text-[var(--ink-primary)]">Trust Triangle</span>
+        <span className="font-mono text-xs font-semibold text-[var(--truth-emerald)] tabular-nums">
           {(projectedP * 100).toFixed(0)}% trusted
         </span>
       </div>
@@ -70,14 +66,14 @@ export function TernarySimplexPlot({
       <div className="flex flex-col items-center">
         <svg
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-          className="w-full max-w-[250px] select-none overflow-visible"
+          className="w-full max-w-[230px] select-none overflow-visible"
           role="img"
-          aria-label="Subjective Logic ternary simplex plot"
+          aria-label="Trust calibration triangle"
         >
           <polygon
             points={`${v.uncertainty.x},${v.uncertainty.y} ${v.disbelief.x},${v.disbelief.y} ${v.belief.x},${v.belief.y}`}
-            fill="#FFFFFF"
-            stroke="#CBD5E1"
+            fill="var(--bg-surface)"
+            stroke="var(--border-hairline)"
             strokeWidth={1.25}
           />
 
@@ -89,7 +85,7 @@ export function TernarySimplexPlot({
             const dTop = lerp(v.uncertainty, v.disbelief, t);
             const dBottom = lerp(v.belief, v.disbelief, t);
             return (
-              <g key={t} stroke="#F1F5F9" strokeWidth={1}>
+              <g key={t} stroke="var(--border-hairline)" strokeOpacity={0.6} strokeWidth={0.9}>
                 <line x1={uLeft.x} y1={uLeft.y} x2={uRight.x} y2={uRight.y} />
                 <line x1={bTop.x} y1={bTop.y} x2={bBottom.x} y2={bBottom.y} />
                 <line x1={dTop.x} y1={dTop.y} x2={dBottom.x} y2={dBottom.y} />
@@ -112,14 +108,7 @@ export function TernarySimplexPlot({
                 strokeWidth={1}
                 strokeDasharray="3 2"
               />
-              <circle
-                cx={incumbent.x}
-                cy={incumbent.y}
-                r={4.5}
-                fill="#94A3B8"
-                stroke="#FFFFFF"
-                strokeWidth={1.5}
-              />
+              <circle cx={incumbent.x} cy={incumbent.y} r={4} fill="#94A3B8" stroke="var(--bg-surface)" strokeWidth={1.5} />
             </g>
           ) : null}
 
@@ -128,55 +117,33 @@ export function TernarySimplexPlot({
             onMouseEnter={() => setHoveredTarget("primary")}
             onMouseLeave={() => setHoveredTarget(null)}
           >
-            <circle cx={primary.x} cy={primary.y} r={9} fill="#0F766E" fillOpacity={0.14} />
-            <circle
-              cx={primary.x}
-              cy={primary.y}
-              r={5}
-              fill="#0F766E"
-              stroke="#FFFFFF"
-              strokeWidth={1.5}
-            />
+            <circle cx={primary.x} cy={primary.y} r={8} fill="#10B981" fillOpacity={0.18} />
+            <circle cx={primary.x} cy={primary.y} r={4.5} fill="#10B981" stroke="var(--bg-surface)" strokeWidth={1.5} />
           </g>
 
-          <text
-            x={v.uncertainty.x}
-            y={v.uncertainty.y - 8}
-            textAnchor="middle"
-            className="fill-[#B45309] text-[10px] font-medium"
-          >
+          <text x={v.uncertainty.x} y={v.uncertainty.y - 7} textAnchor="middle" className="fill-amber-600 dark:fill-amber-400 text-[9.5px] font-medium">
             Uncertain
           </text>
-          <text
-            x={v.disbelief.x - 2}
-            y={v.disbelief.y + 14}
-            textAnchor="start"
-            className="fill-[#B91C1C] text-[10px] font-medium"
-          >
+          <text x={v.disbelief.x - 2} y={v.disbelief.y + 13} textAnchor="start" className="fill-rose-600 dark:fill-rose-400 text-[9.5px] font-medium">
             Doubt
           </text>
-          <text
-            x={v.belief.x + 2}
-            y={v.belief.y + 14}
-            textAnchor="end"
-            className="fill-[#0F766E] text-[10px] font-medium"
-          >
+          <text x={v.belief.x + 2} y={v.belief.y + 13} textAnchor="end" className="fill-emerald-700 dark:fill-emerald-400 text-[9.5px] font-medium">
             Trusted
           </text>
         </svg>
 
-        <div className="mt-2 grid w-full grid-cols-3 gap-2 text-center font-mono text-[11px] tabular-nums">
-          <div className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1.5">
-            <div className="text-[10px] text-[#5B616E]">Belief</div>
-            <div className="font-semibold text-[#0F766E]">{(activePoint.b * 100).toFixed(0)}%</div>
+        <div className="mt-1.5 grid w-full grid-cols-3 gap-1.5 text-center font-mono text-[11px] tabular-nums">
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1">
+            <div className="text-[9px] text-[var(--ink-muted)]">Belief</div>
+            <div className="font-semibold text-[var(--truth-emerald)]">{(activePoint.b * 100).toFixed(0)}%</div>
           </div>
-          <div className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1.5">
-            <div className="text-[10px] text-[#5B616E]">Disbelief</div>
-            <div className="font-semibold text-[#B91C1C]">{(activePoint.d * 100).toFixed(0)}%</div>
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1">
+            <div className="text-[9px] text-[var(--ink-muted)]">Doubt</div>
+            <div className="font-semibold text-rose-600 dark:text-rose-400">{(activePoint.d * 100).toFixed(0)}%</div>
           </div>
-          <div className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1.5">
-            <div className="text-[10px] text-[#5B616E]">Uncertain</div>
-            <div className="font-semibold text-[#B45309]">{(activePoint.u * 100).toFixed(0)}%</div>
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1">
+            <div className="text-[9px] text-[var(--ink-muted)]">Uncertain</div>
+            <div className="font-semibold text-amber-600 dark:text-amber-400">{(activePoint.u * 100).toFixed(0)}%</div>
           </div>
         </div>
       </div>

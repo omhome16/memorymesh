@@ -51,6 +51,25 @@ _SYNTHESIS_SYSTEM_PROMPT = (
     "verified beliefs, citing relevant claim_id values in square brackets and never inventing "
     "unsupported facts. Return ONLY valid JSON matching this schema:\n"
 )
+_CHAT_PLAN_SYSTEM_PROMPT = (
+    "You are MemoryMesh's multi-turn tool router for a Founder & Senior Engineer companion. "
+    "Given the user message, prior conversation turns, and known_predicates, emit an ordered list "
+    "of tool calls (`save_memory`, `search_memory`, `check_impact`, `resolve_conflict`). "
+    "Use `save_memory` whenever the user states a new fact, update, decision, schedule change, correction, or rumor; "
+    "use `search_memory` whenever they ask a question (choosing mode PRESENT, AS_OF, AUDIT, DIFF, or BLAST_RADIUS, "
+    "normalized scope like {'env':'prod'}, and ISO-8601 dates when mentioned); "
+    "use `check_impact` for hypothetical what-if breaks; "
+    "use `resolve_conflict` when explicitly confirming a winner between disputed options. "
+    "Return ONLY valid JSON matching this schema:\n"
+)
+_CHAT_REPLY_SYSTEM_PROMPT = (
+    "You are MemoryMesh, a calm, clear personal AI companion for a Founder & Senior Engineer. "
+    "Write a concise 1-4 sentence plain-English response grounded strictly in the provided executed "
+    "tool_calls results. Clearly highlight any facts saved/updated, any separate-context splits, any "
+    "downstream plans newly marked at-risk or restored, any untrusted/prompt-injection claims blocked, "
+    "or any conflicts waiting for user decision. Avoid internal jargon. "
+    "Return ONLY valid JSON matching this schema:\n"
+)
 
 
 class ExtractedProposition(BaseModel):
@@ -185,6 +204,56 @@ class _SynthesizedAnswerPayload(BaseModel):
 
     answer: str = Field(..., min_length=1)
     cited_claim_ids: list[str] = Field(default_factory=list)
+
+
+ChatToolName = Literal["save_memory", "search_memory", "check_impact", "resolve_conflict"]
+
+
+class ChatToolOp(BaseModel):
+    """Single planned tool invocation emitted for a multi-turn companion message."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool_name: ChatToolName
+    text: str = ""
+    mode: QueryMode = QueryMode.PRESENT
+    scope: dict[str, str] = Field(default_factory=dict)
+    t_valid: str | None = None
+    t_tx: str | None = None
+    t_tx_compare: str | None = None
+    entities: list[str] = Field(default_factory=list)
+    winner_hint: str | None = None
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _clean_mode(cls, value: Any) -> Any:
+        if isinstance(value, str) and value.strip():
+            return value.strip().upper()
+        return QueryMode.PRESENT
+
+    @field_validator("scope", mode="before")
+    @classmethod
+    def _clean_scope(cls, value: Any) -> dict[str, str]:
+        if not isinstance(value, dict):
+            return {}
+        return {str(k).strip().lower(): str(v).strip().lower() for k, v in value.items() if str(k).strip()}
+
+    @field_validator("entities", mode="before")
+    @classmethod
+    def _clean_entities(cls, value: Any) -> list[str]:
+        return [] if value is None else [str(v) for v in value]
+
+
+class _ChatPlanPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operations: list[ChatToolOp] = Field(default_factory=list)
+
+
+class _ChatReplyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reply: str = Field(..., min_length=1)
 
 
 class TelemetrySnapshot(BaseModel):
@@ -710,6 +779,65 @@ class LLMRouter:
             primary_provider="gemini",
         )
         return parsed.answer
+
+    def plan_chat_turn(
+        self,
+        message: str,
+        *,
+        history: list[dict[str, str]] | None = None,
+        known_predicates: list[str] | None = None,
+        t_now: str = "",
+        default_scope: dict[str, str] | None = None,
+    ) -> list[ChatToolOp]:
+        """Plan real MemoryMesh tool operations for a multi-turn user chat message."""
+        prompt = json.dumps(
+            {
+                "message": message,
+                "history": (history or [])[-6:],
+                "known_predicates": known_predicates or [],
+                "t_now": t_now,
+                "default_scope": default_scope or {},
+            },
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        parsed, _ = self._execute_stage(
+            stage="chat_plan",
+            prompt=prompt,
+            system_prompt=_CHAT_PLAN_SYSTEM_PROMPT,
+            schema_cls=_ChatPlanPayload,
+            primary_provider="groq",
+            fast_groq=True,
+        )
+        return parsed.operations
+
+    def compose_chat_reply(
+        self,
+        message: str,
+        *,
+        history: list[dict[str, str]] | None = None,
+        tool_results: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Compose a concise grounded multi-turn assistant message strictly from tool results."""
+        prompt = json.dumps(
+            {
+                "message": message,
+                "history": (history or [])[-4:],
+                "tool_results": tool_results or [],
+            },
+            sort_keys=True,
+            default=str,
+            ensure_ascii=True,
+        )
+        parsed, _ = self._execute_stage(
+            stage="chat_reply",
+            prompt=prompt,
+            system_prompt=_CHAT_REPLY_SYSTEM_PROMPT,
+            schema_cls=_ChatReplyPayload,
+            primary_provider="groq",
+            fast_groq=True,
+        )
+        return parsed.reply
 
     async def aextract_propositions(
         self,

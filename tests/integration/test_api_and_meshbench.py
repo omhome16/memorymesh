@@ -210,6 +210,40 @@ def test_api_step_playback_tamper_retraction_and_sse() -> None:
     assert "text/event-stream" in sse.headers["content-type"]
     assert "data:" in sse.text
 
+    # Multi-turn /v1/chat tool execution (save_memory -> search_memory + naive RAG comparison)
+    turn1 = client.post(
+        "/v1/chat",
+        json={
+            "message": "Redis Cache runs version 7.2 in prod.",
+            "history": [],
+            "source_id": "infra_cmdb",
+            "authority_tier": AuthorityTier.T1_SYSTEM_OF_RECORD.value,
+            "context_frame": {"env": "prod"},
+        },
+    )
+    assert turn1.status_code == 200
+    t1_body = turn1.json()
+    assert t1_body["tool_calls"][0]["tool_name"] == "save_memory"
+    assert len(t1_body["highlighted_claim_ids"]) >= 1
+
+    turn2 = client.post(
+        "/v1/chat",
+        json={
+            "message": "What does Redis Cache run in prod?",
+            "history": [
+                {"role": "user", "content": "Redis Cache runs version 7.2 in prod."},
+                {"role": "assistant", "content": t1_body["assistant_message"]},
+            ],
+            "context_frame": {"env": "prod"},
+        },
+    )
+    assert turn2.status_code == 200
+    t2_body = turn2.json()
+    assert t2_body["tool_calls"][0]["tool_name"] == "search_memory"
+    assert t2_body["tool_calls"][0]["result"]["leak_count"] == 0
+    assert t2_body["naive_rag_comparison"] is not None
+    assert "7.2" in t2_body["assistant_message"]
+
 
 def test_mcp_server_exposes_all_six_tools_and_executes_epistemic_ops() -> None:
     mcp = create_mcp_server()

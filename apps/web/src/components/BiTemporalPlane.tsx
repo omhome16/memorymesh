@@ -21,6 +21,7 @@ interface BiTemporalPlaneProps {
   sampleQueries: SampleQuery[];
   activeTValid: string | null;
   activeTTx: string | null;
+  isDark?: boolean;
   onApplyTimeTravel: (tValid: string | null, tTx: string | null) => Promise<void>;
   onSelectClaim: (claimId: string) => void;
 }
@@ -44,6 +45,7 @@ export function BiTemporalPlane({
   sampleQueries,
   activeTValid,
   activeTTx,
+  isDark = false,
   onApplyTimeTravel,
   onSelectClaim,
 }: BiTemporalPlaneProps) {
@@ -113,17 +115,18 @@ export function BiTemporalPlane({
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-12">
-      {/* Left 6 cols: Clean 2D Bi-Temporal Explorer */}
-      <div className="space-y-4 rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-6">
+    <div className="space-y-4">
+      <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-2xl text-[#14171C]">2D Time Machine</h2>
-            <p className="text-xs text-[#5B616E]">
-              Separate what was true in the real world from what the AI knew on any past date.
+            <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+              2D Time-Travel Check
+            </h3>
+            <p className="text-[11px] text-[var(--ink-secondary)]">
+              Compare what happened in the real world vs. what the AI knew on a past date.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() =>
@@ -132,9 +135,9 @@ export function BiTemporalPlane({
                   new Date(effectiveTxMs).toISOString(),
                 )
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#14171C] transition hover:bg-[#F7F7F5]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-hover)]"
             >
-              <Clock className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              <Clock className="h-3 w-3 text-[var(--accent-primary)]" />
               Pin Date
             </button>
             <button
@@ -144,19 +147,19 @@ export function BiTemporalPlane({
                 setSliderTxMs(null);
                 void onApplyTimeTravel(null, null);
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#5B616E] transition hover:text-[#14171C]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:text-[var(--ink-primary)]"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3 w-3" />
               Live
             </button>
           </div>
         </div>
 
-        <div className="grid gap-3 rounded-xl bg-[#F7F7F5] p-3.5 sm:grid-cols-2">
+        <div className="grid gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2">
           <div>
             <div className="mb-1 flex items-center justify-between text-xs">
-              <span className="font-medium text-[#14171C]">World Date</span>
-              <span className="font-mono text-[11px] text-[#0F766E] tabular-nums">
+              <span className="font-medium text-[var(--ink-primary)]">World Date</span>
+              <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300 tabular-nums">
                 {new Date(effectiveValidMs).toISOString().slice(0, 10)}
               </span>
             </div>
@@ -182,14 +185,14 @@ export function BiTemporalPlane({
                 );
               }}
               aria-label="World time t_valid slider"
-              className="w-full accent-[#0F766E]"
+              className="w-full accent-[#10B981]"
             />
           </div>
 
           <div>
             <div className="mb-1 flex items-center justify-between text-xs">
-              <span className="font-medium text-[#14171C]">AI Knowledge Date</span>
-              <span className="font-mono text-[11px] text-[#1D4ED8] tabular-nums">
+              <span className="font-medium text-[var(--ink-primary)]">AI Knowledge Date</span>
+              <span className="font-mono text-[11px] text-[var(--accent-primary)] tabular-nums">
                 {new Date(effectiveTxMs).toISOString().slice(0, 10)}
               </span>
             </div>
@@ -215,29 +218,50 @@ export function BiTemporalPlane({
                 );
               }}
               aria-label="System transaction time t_tx slider"
-              className="w-full accent-[#1D4ED8]"
+              className="w-full accent-[#3B82F6]"
             />
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFBFD] p-2.5">
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2">
           <svg
-            viewBox="0 0 540 220"
-            className="h-56 w-full select-none"
+            viewBox="0 0 540 190"
+            className="h-40 w-full select-none"
             role="img"
             aria-label="2D Bi-Temporal Claim Interval Matrix"
           >
-            <line x1={42} y1={188} x2={520} y2={188} stroke="#CBD5E1" strokeWidth={1} />
-            <line x1={42} y1={14} x2={42} y2={188} stroke="#CBD5E1" strokeWidth={1} />
-            <text x={280} y={208} textAnchor="middle" className="fill-[#5B616E] text-[10px] font-medium">
+            <line
+              x1={42}
+              y1={162}
+              x2={520}
+              y2={162}
+              stroke={isDark ? "#334155" : "#CBD5E1"}
+              strokeWidth={1}
+            />
+            <line
+              x1={42}
+              y1={12}
+              x2={42}
+              y2={162}
+              stroke={isDark ? "#334155" : "#CBD5E1"}
+              strokeWidth={1}
+            />
+            <text
+              x={280}
+              y={180}
+              textAnchor="middle"
+              fill={isDark ? "#94A3B8" : "#5B616E"}
+              className="text-[10px] font-medium"
+            >
               World Timeline (When fact was true) →
             </text>
             <text
               x={14}
-              y={104}
+              y={88}
               textAnchor="middle"
-              transform="rotate(-90 14 104)"
-              className="fill-[#5B616E] text-[10px] font-medium"
+              transform="rotate(-90 14 88)"
+              fill={isDark ? "#94A3B8" : "#5B616E"}
+              className="text-[10px] font-medium"
             >
               AI Knowledge →
             </text>
@@ -251,8 +275,8 @@ export function BiTemporalPlane({
 
               const x1 = 42 + (pct(vs, bounds.minMs, bounds.maxMs) / 100) * 478;
               const x2 = 42 + (pct(ve, bounds.minMs, bounds.maxMs) / 100) * 478;
-              const yBottom = 188 - (pct(ts, bounds.minMs, bounds.maxMs) / 100) * 170;
-              const yTop = 188 - (pct(te, bounds.minMs, bounds.maxMs) / 100) * 170;
+              const yBottom = 162 - (pct(ts, bounds.minMs, bounds.maxMs) / 100) * 144;
+              const yTop = 162 - (pct(te, bounds.minMs, bounds.maxMs) / 100) * 144;
 
               const w = Math.max(6, x2 - x1);
               const h = Math.max(6, yBottom - yTop);
@@ -272,9 +296,9 @@ export function BiTemporalPlane({
                   height={h}
                   rx={2}
                   fill={meta.color}
-                  fillOpacity={activeAtCrosshair ? 0.28 : 0.08}
+                  fillOpacity={activeAtCrosshair ? 0.34 : 0.1}
                   stroke={meta.color}
-                  strokeOpacity={activeAtCrosshair ? 0.9 : 0.3}
+                  strokeOpacity={activeAtCrosshair ? 0.95 : 0.35}
                   strokeWidth={activeAtCrosshair ? 1.5 : 0.8}
                   className="cursor-pointer transition-opacity"
                   onClick={() => onSelectClaim(node.claim_id)}
@@ -286,12 +310,19 @@ export function BiTemporalPlane({
 
             {(() => {
               const cx = 42 + (pct(effectiveValidMs, bounds.minMs, bounds.maxMs) / 100) * 478;
-              const cy = 188 - (pct(effectiveTxMs, bounds.minMs, bounds.maxMs) / 100) * 170;
+              const cy = 162 - (pct(effectiveTxMs, bounds.minMs, bounds.maxMs) / 100) * 144;
               return (
                 <g>
-                  <line x1={cx} y1={14} x2={cx} y2={188} stroke="#0F766E" strokeWidth={1.25} strokeDasharray="4 3" />
-                  <line x1={42} y1={cy} x2={520} y2={cy} stroke="#1D4ED8" strokeWidth={1.25} strokeDasharray="4 3" />
-                  <circle cx={cx} cy={cy} r={4.5} fill="#14171C" stroke="#FFFFFF" strokeWidth={1.5} />
+                  <line x1={cx} y1={12} x2={cx} y2={162} stroke="#10B981" strokeWidth={1.25} strokeDasharray="4 3" />
+                  <line x1={42} y1={cy} x2={520} y2={cy} stroke="#3B82F6" strokeWidth={1.25} strokeDasharray="4 3" />
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={4.5}
+                    fill={isDark ? "#F3F4F6" : "#14171C"}
+                    stroke={isDark ? "#0C0E12" : "#FFFFFF"}
+                    strokeWidth={1.5}
+                  />
                 </g>
               );
             })()}
@@ -300,8 +331,8 @@ export function BiTemporalPlane({
 
         {bounds.markers.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-xs text-[#5B616E]">
-              <CalendarClock className="h-3.5 w-3.5" />
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+              <CalendarClock className="h-3 w-3" />
               Milestones:
             </span>
             {bounds.markers.slice(0, 7).map((m) => (
@@ -314,7 +345,7 @@ export function BiTemporalPlane({
                   setSliderTxMs(m.ms);
                   void onApplyTimeTravel(m.iso, m.iso);
                 }}
-                className="rounded-full border border-[#E5E7EB] bg-white px-2.5 py-0.5 font-mono text-[11px] text-[#5B616E] transition hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
               >
                 {m.iso.slice(5, 10)}
               </button>
@@ -323,24 +354,24 @@ export function BiTemporalPlane({
         ) : null}
       </div>
 
-      {/* Right 6 cols: Time-Travel & Audit Query Runner */}
-      <div className="space-y-4 rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-6">
+      {/* Historical Query Runner */}
+      <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Search className="h-4 w-4 text-[#1D4ED8]" />
-            <span className="text-sm font-semibold text-[#14171C]">
-              Ask at Any Historical Coordinate
+            <Search className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="text-xs font-semibold text-[var(--ink-primary)]">
+              Check Memory at Any Past Date
             </span>
           </div>
           {queryResult ? (
             <span
-              className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                 queryResult.leak_count === 0
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-red-200 bg-red-50 text-red-700"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
               }`}
             >
-              {queryResult.leak_count === 0 ? "Zero stale leaks" : `${queryResult.leak_count} leaks`} ·{" "}
+              {queryResult.leak_count === 0 ? "0 stale leaks" : `${queryResult.leak_count} leaks`} ·{" "}
               {queryResult.latency_ms.toFixed(0)} ms
             </span>
           ) : null}
@@ -352,10 +383,10 @@ export function BiTemporalPlane({
               key={m.value}
               type="button"
               onClick={() => setQueryMode(m.value)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 queryMode === m.value
-                  ? "bg-[#14171C] text-white"
-                  : "bg-[#F1F2F4] text-[#5B616E] hover:text-[#14171C]"
+                  ? "bg-[var(--ink-primary)] text-[var(--bg-surface)]"
+                  : "bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
               }`}
             >
               {m.label}
@@ -402,7 +433,7 @@ export function BiTemporalPlane({
                     predicate_hints: sq.predicate_hints ?? [],
                   });
                 }}
-                className="rounded-full border border-[#E5E7EB] bg-[#FAFBFD] px-2.5 py-1 text-xs text-[#5B616E] transition hover:border-[#1D4ED8]/40 hover:text-[#1D4ED8]"
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)]/40 hover:text-[var(--accent-primary)]"
               >
                 {sq.label || sq.query_text.slice(0, 32)}
               </button>
@@ -410,34 +441,34 @@ export function BiTemporalPlane({
           </div>
         ) : null}
 
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           <div className="flex gap-2">
             <input
               type="text"
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
               placeholder="Ask about any date, deployment, or belief diff..."
-              className="flex-1 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#14171C] outline-none focus:border-[#1D4ED8]"
+              className="flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             <button
               type="button"
               disabled={queryLoading || !queryText.trim()}
               onClick={() => void runQuery()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1E40AF] disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-40"
             >
-              <Play className="h-3.5 w-3.5" />
+              <Play className="h-3 w-3" />
               {queryLoading ? "Checking..." : "Run Query"}
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <input
               type="text"
               value={frameText}
               onChange={(e) => setFrameText(e.target.value)}
               placeholder="Context (env=prod)"
               aria-label="Query context frame"
-              className="rounded-lg border border-[#E5E7EB] bg-[#FAFBFD] px-2.5 py-1.5 font-mono text-xs text-[#14171C] outline-none focus:border-[#1D4ED8]"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             <input
               type="text"
@@ -445,7 +476,7 @@ export function BiTemporalPlane({
               onChange={(e) => setQTValid(e.target.value)}
               placeholder="World Date ISO"
               aria-label="Query t_valid"
-              className="rounded-lg border border-[#E5E7EB] bg-[#FAFBFD] px-2.5 py-1.5 font-mono text-xs text-[#14171C] outline-none focus:border-[#1D4ED8]"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             <input
               type="text"
@@ -453,7 +484,7 @@ export function BiTemporalPlane({
               onChange={(e) => setQTTx(e.target.value)}
               placeholder="AI Knowledge ISO"
               aria-label="Query t_tx"
-              className="rounded-lg border border-[#E5E7EB] bg-[#FAFBFD] px-2.5 py-1.5 font-mono text-xs text-[#14171C] outline-none focus:border-[#1D4ED8]"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             <input
               type="text"
@@ -465,31 +496,31 @@ export function BiTemporalPlane({
               }
               placeholder={queryMode === "DIFF" ? "Compare Date ISO" : "Entities"}
               aria-label={queryMode === "DIFF" ? "Query t_tx_compare" : "Query entities"}
-              className="rounded-lg border border-[#E5E7EB] bg-[#FAFBFD] px-2.5 py-1.5 font-mono text-xs text-[#14171C] outline-none focus:border-[#1D4ED8]"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
           </div>
         </div>
 
         {queryError ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
             {queryError}
           </div>
         ) : null}
 
         {queryResult ? (
-          <div className="space-y-3 border-t border-[#F1F2F4] pt-4">
+          <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
             {queryResult.synthesized_answer ? (
-              <div className="rounded-xl bg-[#F0F7FF] p-3.5 text-sm leading-relaxed text-[#14171C]">
+              <div className="rounded-xl bg-[var(--accent-soft)] p-3 text-xs leading-relaxed text-[var(--ink-primary)]">
                 {queryResult.synthesized_answer}
               </div>
             ) : null}
 
             {queryResult.claims.length === 0 ? (
-              <div className="text-center text-xs text-[#5B616E]">
+              <div className="text-center text-xs text-[var(--ink-secondary)]">
                 No matching beliefs existed at this historical coordinate.
               </div>
             ) : (
-              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+              <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                 {queryResult.claims.map((rc) => {
                   const st = getStatusMeta(rc.claim.status);
                   return (
@@ -497,9 +528,9 @@ export function BiTemporalPlane({
                       key={rc.claim.claim_id}
                       type="button"
                       onClick={() => onSelectClaim(rc.claim.claim_id)}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-left text-xs transition hover:border-[#1D4ED8]/40"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-left text-xs transition hover:border-[var(--accent-primary)]/40"
                     >
-                      <span className="font-medium text-[#14171C]">
+                      <span className="font-medium text-[var(--ink-primary)]">
                         {rc.claim.surface_text ||
                           `${rc.claim.predicate}: ${formatClaimValue(rc.claim.object_value)}`}
                       </span>

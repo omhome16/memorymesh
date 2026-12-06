@@ -11,8 +11,8 @@ const EpistemicGraphSigmaInner = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full min-h-[480px] items-center justify-center rounded-xl border border-[#E5E7EB] bg-[#FAFBFD] text-sm text-[#5B616E]">
-        Loading relationship map...
+      <div className="flex h-full min-h-[280px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hover)] text-xs text-[var(--ink-secondary)]">
+        Loading live memory graph...
       </div>
     ),
   },
@@ -23,8 +23,10 @@ interface EpistemicGraphCanvasProps {
   edges: GraphEdge[];
   selectedClaimId: string | null;
   onSelectClaim: (claimId: string) => void;
+  highlightedIds?: Set<string>;
   includeHistory: boolean;
   onToggleIncludeHistory: (next: boolean) => void;
+  isDark?: boolean;
 }
 
 const FILTER_STATUSES: ClaimStatus[] = [
@@ -39,8 +41,10 @@ export function EpistemicGraphCanvas({
   edges,
   selectedClaimId,
   onSelectClaim,
+  highlightedIds,
   includeHistory,
   onToggleIncludeHistory,
+  isDark = false,
 }: EpistemicGraphCanvasProps) {
   const [statusFilter, setStatusFilter] = useState<ClaimStatus | "ALL">("ALL");
   const [searchText, setSearchText] = useState("");
@@ -68,17 +72,17 @@ export function EpistemicGraphCanvas({
   );
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      {/* Quiet Single Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex h-full flex-col gap-2">
+      {/* Compact Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setStatusFilter("ALL")}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
               statusFilter === "ALL"
-                ? "bg-[#14171C] text-white"
-                : "bg-[#F1F2F4] text-[#5B616E] hover:text-[#14171C]"
+                ? "bg-[var(--ink-primary)] text-[var(--bg-canvas)]"
+                : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
             All ({nodes.length})
@@ -93,10 +97,10 @@ export function EpistemicGraphCanvas({
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(active ? "ALL" : st)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
                   active
                     ? meta.badgeClass
-                    : "border-[#E5E7EB] bg-white text-[#5B616E] hover:text-[#14171C]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
@@ -106,41 +110,43 @@ export function EpistemicGraphCanvas({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8E95A2]" />
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search beliefs..."
+              placeholder="Search graph..."
               aria-label="Filter graph nodes"
-              className="w-44 rounded-lg border border-[#E5E7EB] bg-white py-1.5 pl-8 pr-2.5 text-xs text-[#14171C] placeholder:text-[#8E95A2] outline-none focus:border-[#1D4ED8]"
+              className="w-32 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1 pl-6 pr-2 text-[11px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none focus:border-[var(--accent-primary)]"
             />
           </div>
 
           <button
             type="button"
             onClick={() => onToggleIncludeHistory(!includeHistory)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
               includeHistory
-                ? "border-[#1D4ED8]/30 bg-blue-50 text-[#1D4ED8]"
-                : "border-[#E5E7EB] bg-white text-[#5B616E] hover:text-[#14171C]"
+                ? "border-[var(--accent-primary)]/40 bg-blue-500/10 text-[var(--accent-primary)]"
+                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            <History className="h-3.5 w-3.5" />
-            {includeHistory ? "Showing History" : "Current Only"}
+            <History className="h-3 w-3" />
+            {includeHistory ? "History On" : "Current"}
           </button>
         </div>
       </div>
 
-      {/* Canvas */}
+      {/* Live Canvas */}
       <div className="min-h-0 flex-1">
         <EpistemicGraphSigmaInner
           nodes={filteredNodes}
           edges={filteredEdges}
           selectedClaimId={selectedClaimId}
           onSelectClaim={onSelectClaim}
+          highlightedIds={highlightedIds}
+          isDark={isDark}
         />
       </div>
     </div>

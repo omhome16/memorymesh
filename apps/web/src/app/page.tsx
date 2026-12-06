@@ -1,26 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  BarChart3,
-  CalendarClock,
-  CheckCircle2,
+  Database,
+  GitBranch,
+  Moon,
   Network,
-  Play,
-  RefreshCw,
-  RotateCcw,
   ShieldAlert,
-  Sparkles,
+  ShieldCheck,
+  Sun,
 } from "lucide-react";
-import { AskAndMemoriesWorkspace } from "@/components/AskAndMemoriesWorkspace";
-import { BiTemporalPlane } from "@/components/BiTemporalPlane";
-import { BlastRadiusDag } from "@/components/BlastRadiusDag";
-import { DecisionInspector } from "@/components/DecisionInspector";
-import { EpistemicGraphCanvas } from "@/components/EpistemicGraphCanvas";
-import { MeshBenchLab } from "@/components/MeshBenchLab";
 import {
-  API_BASE_URL,
+  compareRagBaseline,
   getClaimHistory,
   getConflicts,
   getEventsStreamUrl,
@@ -28,170 +20,163 @@ import {
   getHealth,
   getTelemetry,
   listScenarios,
+  queryMemory,
   resolveConflict,
   restoreTamper,
   retractEvidence,
   runScenario,
+  sendChatTurn,
   simulateTamper,
   verifyAudit,
-  postObservation,
 } from "@/lib/api";
+import { buildToolCallsFromScenarioEvents, STORY_TURNS } from "@/lib/storyTurns";
 import type {
   AuditVerifyResponse,
+  ChatMessage,
+  ChatToolCall,
   ClaimHistoryResponse,
   ConflictsResponse,
-  GraphResponse,
+  GraphEdge,
+  GraphNode,
   HealthResponse,
-  IngestResult,
   MeshBenchReport,
-  ObservationRequest,
+  RagCompareResponse,
   SampleQuery,
   ScenarioEventItem,
-  ScenarioMeta,
-  ScenarioRunSummary,
   TelemetryResponse,
 } from "@/lib/types";
+import { ChatPanel } from "@/components/ChatPanel";
+import { EpistemicGraphCanvas } from "@/components/EpistemicGraphCanvas";
+import { BlastRadiusDag } from "@/components/BlastRadiusDag";
+import { StateProofTray, type BottomTrayTab } from "@/components/StateProofTray";
 
-type PrimaryWorkspaceTab = "ask" | "map" | "time" | "bench";
-type MapSubMode = "graph" | "dag";
+const DEFAULT_SCENARIO = "founder_companion_14";
 
-export default function MemoryMeshWorkbenchPage() {
-  const [activeTab, setActiveTab] = useState<PrimaryWorkspaceTab>("ask");
-  const [mapMode, setMapMode] = useState<MapSubMode>("graph");
+function authorityLabelForTier(tier: string): string {
+  switch (tier) {
+    case "T1_SYSTEM_OF_RECORD":
+      return "System Record";
+    case "T2_OWNER_OR_EXEC":
+      return "Founder";
+    case "T3_TEAM_OR_CHAT":
+      return "Team Chat";
+    default:
+      return "External / Untrusted";
+  }
+}
 
-  // Scenario & stream state
-  const [scenarios, setScenarios] = useState<ScenarioMeta[]>([]);
-  const [selectedScenarioId, setSelectedScenarioId] = useState("founder_companion_14");
-  const [scenarioEvents, setScenarioEvents] = useState<ScenarioEventItem[]>([]);
-  const [scenarioSummary, setScenarioSummary] = useState<ScenarioRunSummary | null>(null);
-  const [customIngests, setCustomIngests] = useState<IngestResult[]>([]);
-  const [sampleQueries, setSampleQueries] = useState<SampleQuery[]>([]);
+export default function HomePage() {
+  const [isDark, setIsDark] = useState(false);
 
-  // Graph & selection state
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [graph, setGraph] = useState<GraphResponse | null>(null);
+  const [nodes, setNodes] = useState<GraphNode[]>([]);
+  const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [conflicts, setConflicts] = useState<ConflictsResponse | null>(null);
-  const [auditStatus, setAuditStatus] = useState<AuditVerifyResponse | null>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [audit, setAudit] = useState<AuditVerifyResponse | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryResponse | null>(null);
   const [benchmarkReport, setBenchmarkReport] = useState<MeshBenchReport | null>(null);
-  const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
-  const [claimHistory, setClaimHistory] = useState<ClaimHistoryResponse | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [sampleQueries, setSampleQueries] = useState<SampleQuery[]>([]);
 
-  // Temporal view state
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sending, setSending] = useState(false);
+  const [storyPlaying, setStoryPlaying] = useState(false);
+  const [storyIndex, setStoryIndex] = useState(0);
+  const storyRunIdRef = useRef(0);
+
+  const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
+  const [selectedHistory, setSelectedHistory] = useState<ClaimHistoryResponse | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
+  const [includeHistory, setIncludeHistory] = useState(true);
+  const [graphView, setGraphView] = useState<"map" | "blast">("map");
+  const [bottomTab, setBottomTab] = useState<BottomTrayTab>("inspector");
+  const [latestRagCompare, setLatestRagCompare] = useState<RagCompareResponse | null>(null);
+
   const [activeTValid, setActiveTValid] = useState<string | null>(null);
   const [activeTTx, setActiveTTx] = useState<string | null>(null);
-  const [includeHistory, setIncludeHistory] = useState(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
-  // Operational state
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [bannerError, setBannerError] = useState<string | null>(null);
-  const [apiOffline, setApiOffline] = useState(false);
-
-  const busyRef = useRef<string | null>(null);
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshAllRef = useRef<
-    ((tValid?: string | null, tTx?: string | null, hist?: boolean) => Promise<void>) | null
-  >(null);
-
-  const updateBusyAction = useCallback((action: string | null) => {
-    busyRef.current = action;
-    setBusyAction(action);
-    if (action !== null && refreshTimerRef.current !== null) {
-      clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
+  // Sync light/dark theme after hydration so SSR and client initial pass match cleanly.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("mm_theme");
+      const prefersDark =
+        saved === "dark" ||
+        (saved === null && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      setIsDark(prefersDark);
+      document.documentElement.classList.toggle("dark", prefersDark);
+    } catch {
+      // Ignore storage access failures in locked sandboxes.
     }
   }, []);
 
-  const refreshGraph = useCallback(
-    async (tValid = activeTValid, tTx = activeTTx, hist = includeHistory) => {
-      const g = await getGraph({
-        t_valid: tValid,
-        t_tx: tTx,
-        include_history: hist,
-      });
-      setGraph(g);
-      return g;
-    },
-    [activeTValid, activeTTx, includeHistory],
-  );
-
-  const refreshAllState = useCallback(
-    async (tValid = activeTValid, tTx = activeTTx, hist = includeHistory) => {
+  function toggleTheme() {
+    setIsDark((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
       try {
-        const [h, g, c, a, tel] = await Promise.all([
-          getHealth(),
-          getGraph({ t_valid: tValid, t_tx: tTx, include_history: hist }),
-          getConflicts(),
-          verifyAudit(),
-          getTelemetry(),
-        ]);
-        setHealth(h);
-        setGraph(g);
-        setConflicts(c);
-        setAuditStatus(a);
-        setTelemetry(tel);
-        setApiOffline(false);
-        setBannerError(null);
-
-        if (g.nodes.length > 0) {
-          setSelectedClaimId((prev) => {
-            if (prev && g.nodes.some((n) => n.claim_id === prev)) {
-              return prev;
-            }
-            return g.nodes[g.nodes.length - 1].claim_id;
-          });
-        } else {
-          setSelectedClaimId(null);
-          setClaimHistory(null);
-        }
-      } catch (err) {
-        setApiOffline(true);
-        setBannerError(err instanceof Error ? err.message : "Failed to reach MemoryMesh API");
-      }
-    },
-    [activeTValid, activeTTx, includeHistory],
-  );
-
-  refreshAllRef.current = refreshAllState;
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const scList = await listScenarios();
-        if (!active) return;
-        setScenarios(scList.scenarios);
-        if (scList.scenarios.length > 0) {
-          const first = scList.scenarios[0];
-          setSelectedScenarioId(first.scenario_id);
-          setSampleQueries(first.sample_queries ?? []);
-        }
+        window.localStorage.setItem("mm_theme", next ? "dark" : "light");
       } catch {
-        // Handled cleanly by refreshAllState offline banner
+        // Ignore storage errors.
       }
-      if (active) {
-        await refreshAllRef.current?.(null, null, true);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+      return next;
+    });
+  }
 
+  const refreshGraphAndState = useCallback(
+    async (
+      tValidOverride?: string | null,
+      tTxOverride?: string | null,
+      includeHistoryOverride?: boolean,
+    ) => {
+      const tv = tValidOverride !== undefined ? tValidOverride : activeTValid;
+      const tt = tTxOverride !== undefined ? tTxOverride : activeTTx;
+      const ih = includeHistoryOverride !== undefined ? includeHistoryOverride : includeHistory;
+      try {
+        const [graphRes, conflictsRes, auditRes, healthRes, telemetryRes] =
+          await Promise.all([
+            getGraph({ include_history: ih, t_valid: tv, t_tx: tt }),
+            getConflicts(),
+            verifyAudit(),
+            getHealth(),
+            getTelemetry(),
+          ]);
+
+        setNodes(graphRes.nodes);
+        setEdges(graphRes.edges);
+        setConflicts(conflictsRes);
+        setAudit(auditRes);
+        setHealth(healthRes);
+        setTelemetry(telemetryRes);
+        setStatusError(null);
+
+        setSelectedClaimId((prev) => {
+          if (prev && graphRes.nodes.some((n) => n.claim_id === prev)) return prev;
+          return graphRes.nodes[0]?.claim_id ?? null;
+        });
+      } catch (err) {
+        setStatusError(err instanceof Error ? err.message : "Backend API offline");
+      }
+    },
+    [activeTValid, activeTTx, includeHistory],
+  );
+
+  // Load full claim inspection detail whenever selectedClaimId changes.
   useEffect(() => {
     if (!selectedClaimId) {
-      setClaimHistory(null);
+      setSelectedHistory(null);
       return;
     }
     let cancelled = false;
     setHistoryLoading(true);
-    getClaimHistory(selectedClaimId)
+    void getClaimHistory(selectedClaimId)
       .then((res) => {
-        if (!cancelled) setClaimHistory(res);
+        if (!cancelled) setSelectedHistory(res);
       })
       .catch(() => {
-        if (!cancelled) setClaimHistory(null);
+        if (!cancelled) setSelectedHistory(null);
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false);
@@ -199,98 +184,284 @@ export default function MemoryMeshWorkbenchPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedClaimId]);
+  }, [selectedClaimId, nodes.length]);
 
   useEffect(() => {
-    if (typeof EventSource === "undefined") return;
-    const es = new EventSource(getEventsStreamUrl());
+    void refreshGraphAndState(null, null, includeHistory);
+    void listScenarios()
+      .then((res) => {
+        const found = res.scenarios.find((s) => s.scenario_id === DEFAULT_SCENARIO);
+        if (found?.sample_queries) setSampleQueries(found.sample_queries);
+      })
+      .catch(() => {
+        // Ignore transient scenario listing failure.
+      });
+  }, [refreshGraphAndState, includeHistory]);
 
-    const handleRefreshEvent = () => {
-      if (busyRef.current !== null) return;
-      if (refreshTimerRef.current !== null) {
-        clearTimeout(refreshTimerRef.current);
-      }
-      refreshTimerRef.current = setTimeout(() => {
-        refreshTimerRef.current = null;
-        if (busyRef.current === null) {
-          void refreshAllRef.current?.();
+  useEffect(() => {
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(getEventsStreamUrl());
+      es.onmessage = (evt) => {
+        try {
+          const parsed = JSON.parse(evt.data) as { event?: string };
+          if (
+            parsed.event &&
+            [
+              "INGEST_RESULT",
+              "SCENARIO_COMPLETE",
+              "CONFLICT_RESOLVED",
+              "EVIDENCE_RETRACTED",
+              "TAMPER_SIMULATED",
+              "TAMPER_RESTORED",
+              "CHAT_TURN",
+            ].includes(parsed.event)
+          ) {
+            void refreshGraphAndState();
+          }
+        } catch {
+          // Ignore keepalive heartbeats.
         }
-      }, 250);
-    };
-
-    for (const evtName of [
-      "INGEST_COMPLETE",
-      "SCENARIO_STEP",
-      "CONFLICT_RESOLVED",
-      "EVIDENCE_RETRACTED",
-      "TAMPER_SIMULATED",
-      "TAMPER_RESTORED",
-      "BENCHMARK_COMPLETE",
-    ]) {
-      es.addEventListener(evtName, handleRefreshEvent);
+      };
+    } catch {
+      // Fallback safely without breaking UI if EventSource fails.
     }
-
     return () => {
-      if (refreshTimerRef.current !== null) {
-        clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-      es.close();
+      es?.close();
     };
-  }, []);
+  }, [refreshGraphAndState]);
 
-  async function handleLoadAllScenario() {
-    updateBusyAction("scenario_all");
-    setBannerError(null);
-    try {
-      const res = await runScenario(selectedScenarioId, { reset: true });
-      setScenarioEvents(res.cumulative_events);
-      setScenarioSummary(res.summary);
-      setCustomIngests([]);
-      if (res.sample_queries?.length) setSampleQueries(res.sample_queries);
-      setActiveTValid(null);
-      setActiveTTx(null);
-      await refreshAllState(null, null, includeHistory);
-      const lastEv = res.events[res.events.length - 1];
-      if (lastEv?.claims?.[0]?.claim_id) {
-        setSelectedClaimId(lastEv.claims[0].claim_id);
+  const executeSingleStoryTurn = useCallback(
+    async (turnIdx: number, runId: number): Promise<boolean> => {
+      const spec = STORY_TURNS[turnIdx];
+      if (!spec || storyRunIdRef.current !== runId) return false;
+
+      const userMsg: ChatMessage = {
+        id: `story_user_${spec.id}_${Date.now()}`,
+        role: "user",
+        content: spec.userMessage,
+        senderLabel: spec.senderName,
+        authorityLabel: spec.authorityLabel,
+        turnLabel: spec.label,
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setSending(true);
+      setStatusError(null);
+
+      try {
+        const executedItems: ScenarioEventItem[] = [];
+        for (const stepIdx of spec.stepIndices) {
+          if (storyRunIdRef.current !== runId) return false;
+          const res = await runScenario(DEFAULT_SCENARIO, {
+            stepIndex: stepIdx,
+            reset: stepIdx === 0,
+          });
+          executedItems.push(...res.events);
+        }
+
+        const { toolCalls, highlightedIds: touched } =
+          buildToolCallsFromScenarioEvents(executedItems);
+
+        if (spec.alsoCompareRagQuery) {
+          const cmp = await compareRagBaseline({
+            query_text: spec.alsoCompareRagQuery.query_text,
+            mode: "PRESENT",
+            frame: spec.alsoCompareRagQuery.frame ?? {},
+            entities: spec.alsoCompareRagQuery.entities ?? [],
+            top_k: 5,
+          });
+          setLatestRagCompare(cmp);
+          toolCalls.push({
+            id: `tc_cmp_${spec.id}`,
+            tool_name: "compare_rag",
+            status: "ok",
+            latency_ms: Math.round(cmp.memorymesh.latency_ms),
+            arguments: { query: spec.alsoCompareRagQuery.query_text },
+            summary: `MemoryMesh: ${cmp.memorymesh.leak_count} leaks vs Naive RAG: ${cmp.naive_rag.total_leaks} leaks`,
+            result: {
+              memorymesh_answer: cmp.memorymesh.synthesized_answer,
+              naive_rag_answer: cmp.naive_rag.synthesized_answer,
+            },
+          });
+        }
+
+        if (spec.alsoTimeTravelCheck) {
+          const tt = await queryMemory({
+            query_text: spec.alsoTimeTravelCheck.query_text,
+            mode: spec.alsoTimeTravelCheck.mode,
+            frame: spec.alsoTimeTravelCheck.frame ?? {},
+            t_valid: spec.alsoTimeTravelCheck.t_valid,
+            t_tx: spec.alsoTimeTravelCheck.t_tx,
+            entities: spec.alsoTimeTravelCheck.entities ?? [],
+            top_k: 5,
+            include_proof: true,
+          });
+          toolCalls.push({
+            id: `tc_tt_${spec.id}`,
+            tool_name: "time_travel_check",
+            status: "ok",
+            latency_ms: Math.round(tt.latency_ms),
+            arguments: {
+              world_date: spec.alsoTimeTravelCheck.t_valid.slice(0, 10),
+              ai_knowledge_date: spec.alsoTimeTravelCheck.t_tx.slice(0, 10),
+            },
+            summary: `Verified past AI snapshot with ${tt.leak_count} leaks (${tt.claims.length} matched)`,
+            result: {
+              answer: tt.synthesized_answer,
+            },
+          });
+        }
+
+        if (storyRunIdRef.current !== runId) return false;
+
+        const assistantMsg: ChatMessage = {
+          id: `story_asst_${spec.id}_${Date.now()}`,
+          role: "assistant",
+          content: spec.assistantSummary(executedItems),
+          turnLabel: spec.label,
+          toolCalls,
+          highlightedIds: touched,
+        };
+
+        setMessages((prev) => [...prev, assistantMsg]);
+        setHighlightedIds(touched);
+        if (touched[0]) setSelectedClaimId(touched[0]);
+        if (spec.focusTab) setBottomTab(spec.focusTab);
+        setStoryIndex(turnIdx + 1);
+
+        await refreshGraphAndState(null, null, includeHistory);
+        return true;
+      } catch (err) {
+        setStatusError(err instanceof Error ? err.message : "Failed executing demo turn");
+        return false;
+      } finally {
+        setSending(false);
       }
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to load demo");
-    } finally {
-      updateBusyAction(null);
+    },
+    [refreshGraphAndState, includeHistory],
+  );
+
+  async function handleStartStory() {
+    if (sending || storyPlaying) return;
+    const nextRunId = storyRunIdRef.current + 1;
+    storyRunIdRef.current = nextRunId;
+    setStoryPlaying(true);
+
+    let startAt = storyIndex;
+    if (startAt >= STORY_TURNS.length) {
+      startAt = 0;
+      setMessages([]);
+      setStoryIndex(0);
+    }
+
+    for (let i = startAt; i < STORY_TURNS.length; i += 1) {
+      if (storyRunIdRef.current !== nextRunId) break;
+      const ok = await executeSingleStoryTurn(i, nextRunId);
+      if (!ok) break;
+      if (i < STORY_TURNS.length - 1) {
+        await new Promise((r) => setTimeout(r, 950));
+      }
+    }
+
+    if (storyRunIdRef.current === nextRunId) {
+      setStoryPlaying(false);
     }
   }
 
-  async function handleIngestObservation(req: ObservationRequest) {
-    updateBusyAction("ingest");
-    setBannerError(null);
-    try {
-      const res = await postObservation(req);
-      setCustomIngests((prev) => [...prev, res]);
-      await refreshAllState(activeTValid, activeTTx, includeHistory);
-      if (res.claims?.[0]?.claim_id) {
-        setSelectedClaimId(res.claims[0].claim_id);
-      }
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Observation ingest failed");
-    } finally {
-      updateBusyAction(null);
-    }
+  async function handleNextStoryTurn() {
+    if (sending || storyPlaying || storyIndex >= STORY_TURNS.length) return;
+    const nextRunId = storyRunIdRef.current + 1;
+    storyRunIdRef.current = nextRunId;
+    await executeSingleStoryTurn(storyIndex, nextRunId);
   }
 
-  async function handleRetractClaim(claimId: string, reason: string) {
-    updateBusyAction("retract");
-    setBannerError(null);
+  async function handleResetAll() {
+    storyRunIdRef.current += 1;
+    setStoryPlaying(false);
+    setSending(false);
+    setMessages([]);
+    setStoryIndex(0);
+    setHighlightedIds([]);
+    setSelectedClaimId(null);
+    setSelectedHistory(null);
+    setLatestRagCompare(null);
+    setActiveTValid(null);
+    setActiveTTx(null);
+    await refreshGraphAndState(null, null, includeHistory);
+  }
+
+  async function handleSendLiveChat(payload: {
+    message: string;
+    sourceId: string;
+    authorityTier: string;
+    contextFrame: Record<string, string>;
+  }) {
+    storyRunIdRef.current += 1;
+    setStoryPlaying(false);
+    setSending(true);
+    setStatusError(null);
+
+    const userMsg: ChatMessage = {
+      id: `user_${Date.now()}`,
+      role: "user",
+      content: payload.message,
+      senderLabel: authorityLabelForTier(payload.authorityTier),
+      authorityLabel:
+        Object.keys(payload.contextFrame).length > 0
+          ? Object.entries(payload.contextFrame)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(", ")
+          : undefined,
+    };
+
+    const historyPayload = messages.slice(-8).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    setMessages((prev) => [...prev, userMsg]);
+
     try {
-      await retractEvidence(claimId, { actor_id: "operator", reason });
-      await refreshAllState(activeTValid, activeTTx, includeHistory);
-      const updatedHist = await getClaimHistory(claimId);
-      setClaimHistory(updatedHist);
+      const res = await sendChatTurn({
+        message: payload.message,
+        history: historyPayload,
+        source_id: payload.sourceId,
+        authority_tier: payload.authorityTier,
+        context_frame: payload.contextFrame,
+      });
+
+      const asstMsg: ChatMessage = {
+        id: `assistant_${Date.now()}`,
+        role: "assistant",
+        content: res.assistant_message,
+        toolCalls: res.tool_calls as ChatToolCall[],
+        highlightedIds: res.highlighted_claim_ids,
+        naiveRagComparison: res.naive_rag_comparison,
+      };
+
+      setMessages((prev) => [...prev, asstMsg]);
+      setHighlightedIds(res.highlighted_claim_ids);
+      if (res.highlighted_claim_ids[0]) {
+        setSelectedClaimId(res.highlighted_claim_ids[0]);
+      }
+      if (res.naive_rag_comparison) {
+        setLatestRagCompare(res.naive_rag_comparison);
+        setBottomTab("compare");
+      }
+      await refreshGraphAndState();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Retract failed");
+      const errText = err instanceof Error ? err.message : "Failed sending message";
+      setStatusError(errText);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          role: "assistant",
+          content: `Could not reach backend: ${errText}`,
+        },
+      ]);
     } finally {
-      updateBusyAction(null);
+      setSending(false);
     }
   }
 
@@ -299,356 +470,290 @@ export default function MemoryMeshWorkbenchPage() {
     winnerClaimId: string,
     rationale: string,
   ) {
-    updateBusyAction("resolve");
-    setBannerError(null);
+    setBusyAction("resolve");
     try {
-      const res = await resolveConflict(claimId, {
+      await resolveConflict(claimId, {
         winner_claim_id: winnerClaimId,
-        actor_id: "operator",
+        actor_id: "operator_ui",
         rationale,
       });
-      await refreshAllState(activeTValid, activeTTx, includeHistory);
-      setSelectedClaimId(res.resolved_claim_id);
-      const updatedHist = await getClaimHistory(res.resolved_claim_id);
-      setClaimHistory(updatedHist);
+      setSelectedClaimId(winnerClaimId);
+      setHighlightedIds([winnerClaimId]);
+      await refreshGraphAndState();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Conflict resolution failed");
+      setStatusError(err instanceof Error ? err.message : "Conflict resolution failed");
     } finally {
-      updateBusyAction(null);
+      setBusyAction(null);
     }
   }
 
-  async function handleSimulateTamper() {
-    updateBusyAction("tamper");
-    setBannerError(null);
+  async function handleRetractClaim(claimId: string, reason: string) {
+    setBusyAction("retract");
     try {
-      await simulateTamper();
-      const res = await verifyAudit();
-      setAuditStatus(res);
-      await refreshAllState(activeTValid, activeTTx, includeHistory);
+      await retractEvidence(claimId, {
+        actor_id: "operator_ui",
+        reason,
+      });
+      await refreshGraphAndState();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Tamper simulation failed");
+      setStatusError(err instanceof Error ? err.message : "Retraction failed");
     } finally {
-      updateBusyAction(null);
+      setBusyAction(null);
     }
   }
 
-  async function handleRestoreTamper() {
-    updateBusyAction("restore");
-    setBannerError(null);
+  async function handleToggleTamper() {
     try {
-      await restoreTamper();
-      const res = await verifyAudit();
-      setAuditStatus(res);
-      await refreshAllState(activeTValid, activeTTx, includeHistory);
+      if (audit?.valid === false) {
+        await restoreTamper();
+      } else {
+        await simulateTamper();
+      }
+      await refreshGraphAndState();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Tamper restore failed");
-    } finally {
-      updateBusyAction(null);
+      setStatusError(err instanceof Error ? err.message : "Tamper check action failed");
     }
   }
 
   async function handleApplyTimeTravel(tValid: string | null, tTx: string | null) {
     setActiveTValid(tValid);
     setActiveTTx(tTx);
-    try {
-      await refreshGraph(tValid, tTx, tValid || tTx ? true : includeHistory);
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Time-travel snapshot failed");
-    }
+    await refreshGraphAndState(tValid, tTx, includeHistory);
   }
 
-  const activeScenarioMeta =
-    scenarios.find((s) => s.scenario_id === selectedScenarioId) ?? scenarios[0] ?? null;
-  const totalEvents = activeScenarioMeta?.event_count ?? scenarioSummary?.total_steps ?? 14;
-  const conflictAttentionCount =
-    (conflicts?.disputed_claims.length ?? 0) + (conflicts?.stale_claims.length ?? 0);
+  async function handleToggleIncludeHistory(next: boolean) {
+    setIncludeHistory(next);
+    await refreshGraphAndState(activeTValid, activeTTx, next);
+  }
+
+  const highlightedSet = useMemo(() => new Set(highlightedIds), [highlightedIds]);
+  const ledgerTampered = audit?.valid === false;
+  const conflictClustersCount = conflicts?.disputed_clusters.length ?? 0;
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-[#14171C]">
-      {/* Minimal Architectural Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E5E7EB] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-4 px-6 py-3">
-          {/* Brand + Single Truth Integrity Status */}
-          <div className="flex items-center gap-3">
-            <span className="font-display text-2xl tracking-tight text-[#14171C]">
-              MemoryMesh
-            </span>
-            <span className="hidden h-4 w-px bg-[#E5E7EB] sm:inline-block" />
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                auditStatus?.valid === false
-                  ? "bg-red-50 text-red-700"
-                  : health
-                    ? "bg-emerald-50 text-[#0F766E]"
-                    : "bg-[#F1F2F4] text-[#5B616E]"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  auditStatus?.valid === false
-                    ? "bg-red-600"
-                    : health
-                      ? "bg-[#0F766E]"
-                      : "bg-[#8E95A2]"
-                }`}
-              />
-              {auditStatus?.valid === false
-                ? "Tamper Detected"
-                : health
-                  ? "Ledger Verified"
-                  : "Connecting..."}
-            </span>
-          </div>
-
-          {/* 4 Calm Primary Navigation Tabs */}
-          <nav aria-label="Primary sections" className="flex items-center gap-1 rounded-full bg-[#F1F2F4] p-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab("ask")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                activeTab === "ask"
-                  ? "bg-white text-[#14171C] shadow-xs"
-                  : "text-[#5B616E] hover:text-[#14171C]"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Ask &amp; Memories
-              {conflictAttentionCount > 0 ? (
-                <span className="rounded-full bg-rose-100 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-rose-800">
-                  {conflictAttentionCount}
-                </span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("map")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                activeTab === "map"
-                  ? "bg-white text-[#14171C] shadow-xs"
-                  : "text-[#5B616E] hover:text-[#14171C]"
-              }`}
-            >
-              <Network className="h-3.5 w-3.5" />
-              Memory Map
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("time")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                activeTab === "time"
-                  ? "bg-white text-[#14171C] shadow-xs"
-                  : "text-[#5B616E] hover:text-[#14171C]"
-              }`}
-            >
-              <CalendarClock className="h-3.5 w-3.5" />
-              Time Machine
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("bench")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                activeTab === "bench"
-                  ? "bg-white text-[#14171C] shadow-xs"
-                  : "text-[#5B616E] hover:text-[#14171C]"
-              }`}
-            >
-              <BarChart3 className="h-3.5 w-3.5" />
-              Benchmarks
-            </button>
-          </nav>
-
-          {/* Right Essential Controls */}
+    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] lg:h-screen lg:overflow-hidden">
+      {/* Minimal 56px Top Bar */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 lg:px-5">
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            {auditStatus?.tamper_active ? (
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void handleRestoreTamper()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 transition hover:bg-amber-100 disabled:opacity-40"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Restore DB
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={busyAction !== null || !health}
-                onClick={() => void handleSimulateTamper()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#5B616E] transition hover:border-rose-300 hover:text-rose-700 disabled:opacity-40"
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Simulate Tamper
-              </button>
-            )}
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--ink-primary)] text-[var(--bg-surface)]">
+              <Database className="h-4 w-4" />
+            </div>
+            <div>
+              <span className="text-sm font-semibold tracking-tight text-[var(--ink-primary)]">
+                MemoryMesh
+              </span>
+              <span className="ml-2 hidden text-xs text-[var(--ink-muted)] sm:inline">
+                Verifiable AI Memory
+              </span>
+            </div>
+          </div>
 
+          <button
+            type="button"
+            onClick={() => void handleToggleTamper()}
+            title="Click to test tamper detection or restore the audit ledger"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+              ledgerTampered
+                ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
+            }`}
+          >
+            {ledgerTampered ? (
+              <>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Tamper Detected · Click to Restore
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Ledger Verified
+              </>
+            )}
+          </button>
+
+          {health && health.status !== "ok" ? (
+            <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-700 dark:text-rose-300">
+              API Issue
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {conflictClustersCount > 0 ? (
             <button
               type="button"
-              disabled={busyAction !== null}
-              onClick={() => void handleLoadAllScenario()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#14171C] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#272B33] disabled:opacity-40"
+              onClick={() => {
+                const cid =
+                  conflicts?.disputed_claims[0]?.claim_id ??
+                  conflicts?.disputed_clusters[0]?.claims[0]?.claim_id;
+                if (cid) setSelectedClaimId(cid);
+                setBottomTab("inspector");
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300"
             >
-              <Play className="h-3.5 w-3.5" />
-              {busyAction === "scenario_all"
-                ? "Loading..."
-                : `Load Companion Demo (${totalEvents})`}
+              <AlertTriangle className="h-3 w-3" />
+              {conflictClustersCount} Conflict Waiting
             </button>
-          </div>
+          ) : null}
+
+          {telemetry?.llm?.live_calls ? (
+            <span className="hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--ink-secondary)] md:inline-flex">
+              Groq {telemetry.llm.overall_p50_ms.toFixed(0)}ms · {telemetry.llm.live_calls} live
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            title={isDark ? "Light mode" : "Dark mode"}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+          >
+            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
         </div>
       </header>
 
-      {/* Focused Alert Banners (only shown when actually triggered) */}
-      {auditStatus && !auditStatus.valid ? (
-        <div className="border-b border-red-200 bg-red-50 px-6 py-2.5 text-xs text-red-900">
-          <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 font-medium">
-              <ShieldAlert className="h-4 w-4 text-[#B91C1C]" />
-              CRYPTOGRAPHIC TAMPER DETECTED at ledger block #{auditStatus.first_invalid_index} — hash chain verification failed.
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleRestoreTamper()}
-              className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Restore Original Data
-            </button>
-          </div>
+      {statusError ? (
+        <div className="border-b border-rose-500/30 bg-rose-500/10 px-4 py-1.5 text-xs text-rose-700 dark:text-rose-300">
+          {statusError}
         </div>
       ) : null}
 
-      {bannerError ? (
-        <div className="border-b border-amber-200 bg-amber-50 px-6 py-2 text-xs text-amber-900">
-          <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2">
-            <span>
-              {bannerError}
-              {apiOffline ? ` (API expected at ${API_BASE_URL})` : ""}
-            </span>
-            <button
-              type="button"
-              onClick={() => void refreshAllState()}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900"
-            >
-              <RefreshCw className="h-3 w-3" />
-              Retry
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Spacious Single Active Workspace */}
-      <main className="mx-auto max-w-[1380px] px-6 py-6">
-        {activeTab === "ask" ? (
-          <AskAndMemoriesWorkspace
-            nodes={graph?.nodes ?? []}
-            conflicts={conflicts}
-            scenarioEvents={scenarioEvents}
-            customIngests={customIngests}
-            sampleQueries={sampleQueries}
-            selectedClaimId={selectedClaimId}
-            claimHistory={claimHistory}
-            historyLoading={historyLoading}
-            busyAction={busyAction}
-            onSelectClaim={setSelectedClaimId}
-            onLoadAllScenario={handleLoadAllScenario}
-            onIngestObservation={handleIngestObservation}
-            onRetractClaim={handleRetractClaim}
-            onResolveConflict={handleResolveConflict}
-          />
-        ) : activeTab === "map" ? (
-          <div className="grid gap-6 lg:grid-cols-12">
-            <div className="flex h-[660px] flex-col rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-8">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-2xl text-[#14171C]">
-                    {mapMode === "graph" ? "Memory Relationship Map" : "Impact & Dependency Graph"}
-                  </h2>
-                </div>
-                <div className="flex items-center gap-1 rounded-full bg-[#F1F2F4] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setMapMode("graph")}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      mapMode === "graph"
-                        ? "bg-white text-[#14171C] shadow-xs"
-                        : "text-[#5B616E] hover:text-[#14171C]"
-                    }`}
-                  >
-                    Relationship Graph
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMapMode("dag")}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      mapMode === "dag"
-                        ? "bg-white text-[#14171C] shadow-xs"
-                        : "text-[#5B616E] hover:text-[#14171C]"
-                    }`}
-                  >
-                    Blast-Radius DAG
-                  </button>
-                </div>
-              </div>
-
-              <div className="min-h-0 flex-1">
-                {mapMode === "graph" ? (
-                  <EpistemicGraphCanvas
-                    nodes={graph?.nodes ?? []}
-                    edges={graph?.edges ?? []}
-                    selectedClaimId={selectedClaimId}
-                    onSelectClaim={setSelectedClaimId}
-                    includeHistory={includeHistory}
-                    onToggleIncludeHistory={(next) => {
-                      setIncludeHistory(next);
-                      void refreshGraph(activeTValid, activeTTx, next);
-                    }}
-                  />
-                ) : (
-                  <BlastRadiusDag
-                    nodes={graph?.nodes ?? []}
-                    edges={graph?.edges ?? []}
-                    selectedClaimId={selectedClaimId}
-                    onSelectClaim={setSelectedClaimId}
-                  />
-                )}
-              </div>
-            </div>
-
-            <div className="lg:col-span-4">
-              <DecisionInspector
-                history={claimHistory}
-                loading={historyLoading}
-                conflicts={conflicts}
-                busyAction={busyAction}
-                onRetractClaim={handleRetractClaim}
-                onResolveConflict={handleResolveConflict}
-                onSelectClaim={setSelectedClaimId}
-              />
-            </div>
-          </div>
-        ) : activeTab === "time" ? (
-          <BiTemporalPlane
-            nodes={graph?.nodes ?? []}
-            sampleQueries={sampleQueries}
-            activeTValid={activeTValid}
-            activeTTx={activeTTx}
-            onApplyTimeTravel={handleApplyTimeTravel}
+      {/* Main 50 / 50 Split Screen */}
+      <main className="grid flex-1 gap-3.5 p-3.5 lg:grid-cols-12 lg:overflow-hidden">
+        {/* Left Half: Multi-Turn Conversation + Real Tool Calls */}
+        <div className="min-h-[480px] lg:col-span-6 lg:h-full lg:min-h-0">
+          <ChatPanel
+            messages={messages}
+            sending={sending}
+            storyPlaying={storyPlaying}
+            storyIndex={storyIndex}
+            totalStoryTurns={STORY_TURNS.length}
+            onStartStory={() => void handleStartStory()}
+            onNextStoryTurn={() => void handleNextStoryTurn()}
+            onResetAll={() => void handleResetAll()}
+            onSendMessage={handleSendLiveChat}
             onSelectClaim={(cid) => {
               setSelectedClaimId(cid);
-              setActiveTab("ask");
+              setBottomTab("inspector");
             }}
           />
-        ) : (
-          <MeshBenchLab
-            telemetry={telemetry}
-            benchmarkReport={benchmarkReport}
-            onBenchmarkComplete={setBenchmarkReport}
-            onRefreshTelemetry={async () => {
-              const tel = await getTelemetry();
-              setTelemetry(tel);
-            }}
-          />
-        )}
+        </div>
+
+        {/* Right Half: Top Live Morphing Graph + Bottom Live State & Proof Tray */}
+        <div className="flex flex-col gap-3.5 lg:col-span-6 lg:h-full lg:min-h-0">
+          {/* Top Right: Live Memory Graph or Impact Flow */}
+          <section
+            aria-label="Live Memory Graph"
+            className="flex min-h-[290px] flex-[1.2] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm lg:min-h-0"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <h2 className="text-xs font-semibold text-[var(--ink-primary)]">
+                  Live Memory Graph
+                </h2>
+                <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                  {nodes.length} nodes · {edges.length} links
+                </span>
+                {activeTValid || activeTTx ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleApplyTimeTravel(null, null)}
+                    className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]"
+                  >
+                    Viewing Past Date ×
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setGraphView("map")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                    graphView === "map"
+                      ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <Network className="h-3 w-3" />
+                  Memory Map
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGraphView("blast")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                    graphView === "blast"
+                      ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-sm"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <GitBranch className="h-3 w-3" />
+                  Impact Flow
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1">
+              {graphView === "map" ? (
+                <EpistemicGraphCanvas
+                  nodes={nodes}
+                  edges={edges}
+                  selectedClaimId={selectedClaimId}
+                  highlightedIds={highlightedSet}
+                  includeHistory={includeHistory}
+                  onToggleIncludeHistory={(next) => void handleToggleIncludeHistory(next)}
+                  isDark={isDark}
+                  onSelectClaim={(cid) => {
+                    setSelectedClaimId(cid);
+                    setBottomTab("inspector");
+                  }}
+                />
+              ) : (
+                <BlastRadiusDag
+                  nodes={nodes}
+                  edges={edges}
+                  selectedClaimId={selectedClaimId}
+                  isDark={isDark}
+                  onSelectClaim={(cid) => {
+                    setSelectedClaimId(cid);
+                    setBottomTab("inspector");
+                  }}
+                />
+              )}
+            </div>
+          </section>
+
+          {/* Bottom Right: Live State Counters, Inspector, vs Naive RAG, Time & Lab */}
+          <div className="flex min-h-[250px] flex-1 flex-col lg:min-h-0">
+            <StateProofTray
+              activeTab={bottomTab}
+              onTabChange={setBottomTab}
+              nodes={nodes}
+              conflicts={conflicts}
+              selectedHistory={selectedHistory}
+              historyLoading={historyLoading}
+              busyAction={busyAction}
+              onRetractClaim={handleRetractClaim}
+              onResolveConflict={handleResolveConflict}
+              onSelectClaim={setSelectedClaimId}
+              latestRagCompare={latestRagCompare}
+              onUpdateRagCompare={setLatestRagCompare}
+              sampleQueries={sampleQueries}
+              activeTValid={activeTValid}
+              activeTTx={activeTTx}
+              onApplyTimeTravel={handleApplyTimeTravel}
+              telemetry={telemetry}
+              benchmarkReport={benchmarkReport}
+              onBenchmarkComplete={setBenchmarkReport}
+              onRefreshTelemetry={() => refreshGraphAndState()}
+              isDark={isDark}
+            />
+          </div>
+        </div>
       </main>
     </div>
   );
