@@ -254,14 +254,14 @@
   "sample_queries": [
     {
       "label": "Home vs Travel Diet",
-      "query_text": "What food do I eat at home compared to while traveling?",
+      "query_text": "What does Alex eat at home compared to while traveling?",
       "mode": "PRESENT",
       "entities": ["Alex"],
       "predicate_hints": ["dietary_preference"]
     },
     {
-      "label": "Flight Before Delay (Sept 11 AM)",
-      "query_text": "When did Flight AZ-204 land as of Sept 10 at 10:00 AM?",
+      "label": "Flight before the delay",
+      "query_text": "What arrival time was planned for flight AZ-204 as of 10:00 UTC on September 10?",
       "mode": "AUDIT",
       "frame": {"context": "trip"},
       "t_valid": "2026-09-10T16:00:00Z",
@@ -270,7 +270,7 @@
       "predicate_hints": ["flight_arrival_time"]
     },
     {
-      "label": "What Changed Today",
+      "label": "Changes from September 1 to 12",
       "query_text": "What changed in memory between Sept 1 and Sept 12?",
       "mode": "DIFF",
       "t_tx_compare": "2026-09-01T15:00:00Z",

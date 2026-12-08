@@ -29,7 +29,16 @@ class Settings(BaseSettings):
     ollama_base_url: str = ""
     ollama_model: str = "qwen3:4b"
     ollama_think: bool = False
+    ollama_num_ctx: int = 8192
+    llamacpp_base_url: str = ""
+    llamacpp_model: str = "Qwen3.5-4B"
+    llamacpp_api_key: str = "sk-no-key-required"
+    llamacpp_think: bool = False
     llm_primary_provider: str = "auto"
+    llm_provider: str = ""
+    llm_allow_cloud_fallback: bool = False
+    extraction_provider: str = ""
+    synthesis_provider: str = ""
 
     embedding_model: str = "BAAI/bge-base-en-v1.5"
     nli_model: str = "cross-encoder/nli-deberta-v3-base"

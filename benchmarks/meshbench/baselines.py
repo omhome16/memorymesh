@@ -215,6 +215,7 @@ class NaiveVectorRAGStore:
                 "value": str(item["object_value"]),
                 "text": item["text"],
                 "frame": item["frame"],
+                "authority_tier": item.get("authority_tier", ""),
                 "t_ref": item["t_ref"],
                 "score": round(score, 4),
             }
@@ -331,12 +332,14 @@ def _make_memorymesh_engine(system_name: str) -> MemoryMeshEngine:
     reg = _default_registry()
     store: InMemoryStore = _NonFunctionalMemoryStore() if system_name == "no_context_frames" else InMemoryStore()
     local_ml = LocalMLProvider(use_fallback=True)
-    # Keep MeshBench deterministic and API-free even when .env defines cloud keys.
+    # Init values override process env as well as .env.
     offline_router = LLMRouter(
         settings=Settings(
             _env_file=None,
             groq_api_key="",
             gemini_api_key="",
+            llamacpp_base_url="",
+            ollama_base_url="",
             llm_cache_mode="live",
         )
     )

@@ -15,9 +15,11 @@ import type {
 } from "@/lib/types";
 import { DecisionInspector } from "./DecisionInspector";
 import { BiTemporalPlane } from "./BiTemporalPlane";
+import { MarkdownMessage } from "./MarkdownMessage";
 import { MeshBenchLab } from "./MeshBenchLab";
+import { ClaimAuditTimeline } from "./Reconciliation";
 
-export type BottomTrayTab = "inspector" | "compare" | "time";
+export type BottomTrayTab = "inspector" | "history" | "compare" | "time";
 
 interface StateProofTrayProps {
   activeTab: BottomTrayTab;
@@ -39,7 +41,7 @@ interface StateProofTrayProps {
   sampleQueries: SampleQuery[];
   activeTValid: string | null;
   activeTTx: string | null;
-  onApplyTimeTravel: (tValid: string | null, tTx: string | null) => Promise<void>;
+  onApplyTimeTravel: (tValid: string | null, tTx: string | null) => void;
   telemetry: TelemetryResponse | null;
   benchmarkReport: MeshBenchReport | null;
   onBenchmarkComplete: (report: MeshBenchReport) => void;
@@ -136,18 +138,19 @@ export function StateProofTray({
       className="flex min-h-0 flex-1 flex-col bg-[var(--bg-surface)]"
     >
       {/* Clean Flush Tab Bar */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4">
-        <div className="flex items-center gap-5">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-4 border-b border-[var(--border-hairline)] px-4">
+        <div className="flex flex-wrap items-center gap-4 sm:gap-5">
           <button
             type="button"
             onClick={() => onTabChange("inspector")}
+            aria-pressed={activeTab === "inspector"}
             className={`relative flex h-10 items-center gap-1.5 text-xs font-medium transition ${
               activeTab === "inspector"
                 ? "text-[var(--ink-primary)]"
                 : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
-            <span>Inspector</span>
+            <span>Details</span>
             {conflictCount > 0 ? (
               <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
             ) : null}
@@ -156,9 +159,15 @@ export function StateProofTray({
             ) : null}
           </button>
 
+          <button type="button" aria-pressed={activeTab === "history"} onClick={() => onTabChange("history")}
+            className="workbench-switch">
+            History
+          </button>
+
           <button
             type="button"
             onClick={() => onTabChange("compare")}
+            aria-pressed={activeTab === "compare"}
             className={`relative flex h-10 items-center text-xs font-medium transition ${
               activeTab === "compare"
                 ? "text-[var(--ink-primary)]"
@@ -174,6 +183,7 @@ export function StateProofTray({
           <button
             type="button"
             onClick={() => onTabChange("time")}
+            aria-pressed={activeTab === "time"}
             className={`relative flex h-10 items-center text-xs font-medium transition ${
               activeTab === "time"
                 ? "text-[var(--ink-primary)]"
@@ -220,6 +230,7 @@ export function StateProofTray({
         {activeTab === "inspector" ? (
           <DecisionInspector
             history={selectedHistory}
+            visibleInView={nodes.find((node) => node.claim_id === selectedHistory?.claim.claim_id)?.visible_at_view}
             loading={historyLoading}
             conflicts={conflicts}
             busyAction={busyAction}
@@ -228,6 +239,26 @@ export function StateProofTray({
             onSelectClaim={onSelectClaim}
           />
         ) : null}
+
+        {activeTab === "history" && (
+          <div className="space-y-3">
+            <h2 className="font-semibold">Claim revisions</h2>
+            {selectedHistory?.revisions.length ? (
+              <ul className="ledger-records">
+                {selectedHistory.revisions.map((revision) => (
+                  <li key={revision.claim_id}>
+                    <button type="button" onClick={() => onSelectClaim(revision.claim_id)}>
+                      <span><strong>{formatClaimValue(revision.object_value)}</strong>
+                        <small>{revision.t_tx_start.slice(0, 10)}</small></span>
+                      <span className="ledger-record-status">{getStatusMeta(revision.status).shortLabel}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-[var(--ink-secondary)]">Select a claim to see its revisions.</p>}
+            <ClaimAuditTimeline history={selectedHistory} />
+          </div>
+        )}
 
         {activeTab === "compare" ? (
           <div className="space-y-3">
@@ -274,7 +305,7 @@ export function StateProofTray({
             ) : null}
 
             {latestRagCompare ? (
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className="grid gap-3">
                 <div className="space-y-2 rounded-xl border border-emerald-500/30 p-3">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[var(--ink-primary)]">
@@ -284,10 +315,14 @@ export function StateProofTray({
                       {latestRagCompare.memorymesh.leak_count} leaks
                     </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
-                    {latestRagCompare.memorymesh.synthesized_answer ||
-                      "Only verified current facts returned."}
-                  </p>
+                  <div className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+                    <MarkdownMessage
+                      content={
+                        latestRagCompare.memorymesh.synthesized_answer ||
+                        "Only verified current facts returned."
+                      }
+                    />
+                  </div>
                   <div className="space-y-1 pt-1">
                     {latestRagCompare.memorymesh.claims.slice(0, 3).map((rc) => {
                       const meta = getStatusMeta(rc.claim.status);
@@ -316,17 +351,26 @@ export function StateProofTray({
 
                 <div className="space-y-2 rounded-xl border border-rose-500/30 p-3">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--ink-primary)]">
+                    <span className="text-sm font-semibold text-[var(--ink-primary)]">
                       Naive Vector RAG
                     </span>
                     <span className="font-mono text-[11px] font-medium text-rose-600 dark:text-rose-400 tabular-nums">
                       {latestRagCompare.naive_rag.total_leaks} leaks
                     </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
-                    {latestRagCompare.naive_rag.synthesized_answer ||
-                      "Blends unverified rumors and outdated facts."}
-                  </p>
+                  {latestRagCompare.naive_rag.answer_kind === "extractive" && (
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      Retrieved text preview. Use Compare to request a generated baseline answer.
+                    </p>
+                  )}
+                  <div className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+                    <MarkdownMessage
+                      content={
+                        latestRagCompare.naive_rag.synthesized_answer ||
+                        "Blends unverified rumors and outdated facts."
+                      }
+                    />
+                  </div>
                   <div className="space-y-1 pt-1">
                     {latestRagCompare.naive_rag.results.slice(0, 3).map((item, idx) => {
                       const leaked = item.is_stale_or_rejected_leak || item.is_wrong_frame_leak;

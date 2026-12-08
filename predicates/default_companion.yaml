@@ -46,6 +46,27 @@ predicates:
     cardinality: ONE
     default_half_life_days: 730
 
+  name:
+    description: Canonical full or display name of a person or entity.
+    value_type: STRING
+    cardinality: ONE
+
+  email:
+    description: Email address scoped by account role (e.g. primary, sandbox).
+    value_type: STRING
+    cardinality: ONE
+
+  diet:
+    description: Dietary preference or eating style scoped by context (e.g. home, travel).
+    value_type: STRING
+    cardinality: ONE
+    default_half_life_days: 730
+
+  interest:
+    description: A hobby, activity, or subject a person says they like or enjoy.
+    value_type: STRING
+    cardinality: MANY
+
   meeting_schedule:
     description: Scheduled calendar meeting or dinner with time, location, and participants.
     value_type: STRUCT

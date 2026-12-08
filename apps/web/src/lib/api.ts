@@ -37,6 +37,19 @@ export class ApiError extends Error {
   }
 }
 
+async function responseError(response: Response): Promise<ApiError> {
+  let detail = response.statusText || "Request failed";
+  try {
+    const body: { detail?: unknown } = await response.json();
+    if (typeof body.detail === "string" && body.detail) {
+      detail = body.detail;
+    }
+  } catch {
+    // Keep the HTTP status when the response has no JSON error body.
+  }
+  return new ApiError(response.status, detail);
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
   const res = await fetch(url, {
@@ -49,16 +62,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
-    let detail = res.statusText || "Request failed";
-    try {
-      const errBody = (await res.json()) as { detail?: string };
-      if (errBody?.detail) {
-        detail = errBody.detail;
-      }
-    } catch {
-      // Ignore non-JSON error payloads
-    }
-    throw new ApiError(res.status, detail);
+    throw await responseError(res);
   }
 
   return (await res.json()) as T;
@@ -216,6 +220,86 @@ export function sendChatTurn(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export async function streamChatTurn(
+  payload: {
+    message: string;
+    history: { role: "user" | "assistant"; content: string }[];
+    source_id?: string;
+    authority_tier?: string;
+    context_frame?: Record<string, string>;
+    t_ref?: string | null;
+  },
+  handlers?: {
+    onTrace?: (trace: Partial<ChatTurnResponse>) => void;
+    onToken?: (token: string) => void;
+  },
+): Promise<ChatTurnResponse> {
+  const res = await fetch(`${API_BASE_URL}/v1/chat/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  });
+
+  if (!res.ok) throw await responseError(res);
+  if (!res.body) throw new Error("The chat response had no stream. Check the memory trace before retrying.");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResponse: ChatTurnResponse | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith("data:")) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) continue;
+      try {
+        const evt = JSON.parse(jsonStr) as {
+          type?: string;
+          token?: string;
+          tool_calls?: ChatTurnResponse["tool_calls"];
+          highlighted_claim_ids?: string[];
+          naive_rag_comparison?: ChatTurnResponse["naive_rag_comparison"];
+          assistant_message?: string;
+          state_hash?: string;
+        };
+        if (evt.type === "trace") {
+          handlers?.onTrace?.({
+            tool_calls: evt.tool_calls,
+            highlighted_claim_ids: evt.highlighted_claim_ids,
+            naive_rag_comparison: evt.naive_rag_comparison,
+            state_hash: evt.state_hash,
+          });
+        } else if (evt.type === "token" && typeof evt.token === "string") {
+          handlers?.onToken?.(evt.token);
+        } else if (evt.type === "done") {
+          finalResponse = {
+            assistant_message: evt.assistant_message ?? "",
+            tool_calls: evt.tool_calls ?? [],
+            highlighted_claim_ids: evt.highlighted_claim_ids ?? [],
+            naive_rag_comparison: evt.naive_rag_comparison ?? null,
+            state_hash: evt.state_hash ?? "",
+          };
+        }
+      } catch {
+        // Ignore malformed SSE chunks cleanly
+      }
+    }
+  }
+
+  if (finalResponse) {
+    return finalResponse;
+  }
+  throw new Error("The chat stream ended early. Check the memory trace before retrying.");
 }
 
 export function resetWorkspace(): Promise<{ reset: boolean; state_hash: string }> {

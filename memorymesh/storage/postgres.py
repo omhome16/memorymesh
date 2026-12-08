@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 import psycopg
+from pgvector import Vector
 from pgvector.psycopg import register_vector
 from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
@@ -268,6 +269,8 @@ def _to_range(start: datetime, end: datetime | None) -> Range[datetime]:
 def _to_embedding_list(value: Any) -> list[float] | None:
     if value is None:
         return None
+    if isinstance(value, Vector):
+        return value.to_list()
     return [float(x) for x in value]
 
 

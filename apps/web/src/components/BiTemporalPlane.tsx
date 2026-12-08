@@ -22,7 +22,7 @@ interface BiTemporalPlaneProps {
   activeTValid: string | null;
   activeTTx: string | null;
   isDark?: boolean;
-  onApplyTimeTravel: (tValid: string | null, tTx: string | null) => Promise<void>;
+  onApplyTimeTravel: (tValid: string | null, tTx: string | null) => void;
   onSelectClaim: (claimId: string) => void;
 }
 

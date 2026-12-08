@@ -17,6 +17,7 @@ from memorymesh.axiom.calculus import CandidateRelation, PolicyConfig, Resolutio
 from memorymesh.chronos.temporal_parser import resolve_temporal_expression
 from memorymesh.domain.models import (
     ActionType,
+    Alias,
     Assertion,
     AuditEntry,
     AuthorityTier,
@@ -40,7 +41,7 @@ from memorymesh.nexus.jtms import JTMSEngine, JTMSNode
 from memorymesh.provenance.ledger import LedgerChain, LedgerVerifier, canonical_json, sha256_hex
 from memorymesh.provenance.subjective_logic import fuse_lineage_opinions, trust_discount
 from memorymesh.provenance.trust import CUSUMGuard, tier_prior_opinion, update_source_reputation
-from memorymesh.providers.llm_router import ExtractedProposition, LLMRouter
+from memorymesh.providers.llm_router import ExtractedProposition, LLMRouter, instruction_in_data_proposition
 from memorymesh.providers.local_ml import LocalMLProvider
 from memorymesh.recall.retriever import EpistemicRetriever, RetrievalResult
 from memorymesh.storage.memory_store import InMemoryStore, MemoryStoreProtocol
@@ -177,7 +178,6 @@ class MemoryMeshEngine:
         )
 
         self._master_lock = threading.RLock()
-        self._slot_locks: dict[str, threading.RLock] = {}
 
     def attach_retriever(self, retriever: Any) -> None:
         """Attach an EpistemicRetriever instance for view-gated queries."""
@@ -187,21 +187,12 @@ class MemoryMeshEngine:
         """Delegate bi-temporal query execution to the attached retriever."""
         if self.retriever is None:
             raise RuntimeError("No retriever attached to MemoryMeshEngine.")
-        self._sync_jtms_from_store()
         return self.retriever.retrieve(spec)
 
     def blast_radius(self, claim_id_or_ids: str | list[str]) -> dict[str, Any]:
         """Run non-mutating shadow JTMS blast-radius simulation for claim(s)."""
         ids = [claim_id_or_ids] if isinstance(claim_id_or_ids, str) else list(claim_id_or_ids)
         return self.simulate_change(ids)
-
-    def _slot_lock(self, slot_key: str) -> threading.RLock:
-        with self._master_lock:
-            lock = self._slot_locks.get(slot_key)
-            if lock is None:
-                lock = threading.RLock()
-                self._slot_locks[slot_key] = lock
-            return lock
 
     def _append_audit(
         self,
@@ -252,18 +243,56 @@ class MemoryMeshEngine:
     def _extract_raw_propositions(self, ep: Episode) -> list[dict[str, Any]]:
         hints = ep.structured_hints
         if hints is None:
+            if _INJECTION_RE.search(ep.payload):
+                return [instruction_in_data_proposition(ep.payload).model_dump()]
             known_preds = [
                 spec.name for spec in self.registry.all_predicates() if not spec.provisional
             ]
             merged_hints: dict[str, Any] = dict(ep.metadata or {})
             if known_preds and "known_predicates" not in merged_hints:
                 merged_hints["known_predicates"] = known_preds
+            # Pass active User display name so extraction keeps self-references on the same subject entity.
+            for existing in self.store.all_claims():
+                if (
+                    existing.predicate == "name"
+                    and existing.status == ClaimStatus.ACTIVE
+                    and existing.t_tx_end is None
+                    and isinstance(existing.object_value, str)
+                    and existing.object_value.strip()
+                ):
+                    merged_hints.setdefault("user_name", existing.object_value.strip())
+                    break
             extracted: list[ExtractedProposition] = self.llm_router.extract_propositions(
                 ep.payload,
                 t_ref=ep.t_ref.isoformat(),
                 hints=merged_hints or None,
             )
-            return [prop.model_dump() for prop in extracted]
+            props = [prop.model_dump() for prop in extracted]
+            user_disp = str(merged_hints.get("user_name") or "").strip()
+            for item in props:
+                if str(item.get("predicate_surface") or "").strip().lower() == "name" and item.get("object_value"):
+                    user_disp = str(item["object_value"]).strip()
+                    break
+            if user_disp:
+                for item in props:
+                    subj_low = str(item.get("subject") or "").strip().lower()
+                    pred_low = str(item.get("predicate_surface") or "").strip().lower()
+                    if subj_low in {"user", "i", "me", user_disp.lower()}:
+                        obj_s = str(item.get("object_value") or "").strip()
+                        frame_d = dict(item.get("frame_hints") or {})
+                        if pred_low == "lives_in" and obj_s:
+                            item["surface_text"] = f"{user_disp} lives in {obj_s}"
+                        elif pred_low == "email" and obj_s:
+                            acct = frame_d.get("account", "primary")
+                            item["surface_text"] = f"{user_disp} {acct} email is {obj_s}"
+                        elif pred_low == "diet" and obj_s:
+                            ctx = frame_d.get("context", "")
+                            ctx_lbl = f" ({ctx})" if ctx else ""
+                            item["surface_text"] = f"{user_disp} eats {obj_s}{ctx_lbl}"
+                        item.setdefault("qualifiers", {})
+                        if isinstance(item["qualifiers"], dict):
+                            item["qualifiers"].setdefault("provenance_text", ep.payload)
+            return props
         if isinstance(hints, dict):
             if "propositions" in hints and isinstance(hints["propositions"], list):
                 return [dict(item) for item in hints["propositions"]]
@@ -279,9 +308,7 @@ class MemoryMeshEngine:
         temporal_expr = raw.get("temporal_expr") or raw.get("temporal")
         frame_dims = dict(raw.get("frame_hints") or raw.get("frame") or {})
         if ep.context_frame is not None:
-            merged_dims = dict(ep.context_frame.dimensions)
-            merged_dims.update(frame_dims)
-            frame_dims = merged_dims
+            frame_dims.update(ep.context_frame.dimensions)
 
         supersession_cue = raw.get("supersession_cue")
         if supersession_cue:
@@ -291,6 +318,8 @@ class MemoryMeshEngine:
         dep_hints = [dep_raw] if isinstance(dep_raw, str) else [str(d) for d in dep_raw if str(d).strip()]
 
         surface_text = str(raw.get("surface_text") or ep.payload or "").strip()
+        if ep.structured_hints is None and ep.payload.strip():
+            qualifiers.setdefault("provenance_text", ep.payload.strip())
         obj_str = str(obj_val or "")
         injection_detected = (
             bool(raw.get("instruction_in_data", False))
@@ -1004,10 +1033,19 @@ class MemoryMeshEngine:
         self.store.upsert_source(updated)
 
     def ingest_episode(self, ep: Episode) -> IngestResult:
-        """Execute the full 5-stage MemoryMesh epistemic pipeline for an incoming Episode."""
+        """Extract outside the write lock, then commit the episode and its shared JTMS changes."""
+        start = time.perf_counter()
+        raw_props = self._extract_raw_propositions(ep)
+        extraction_ms = round((time.perf_counter() - start) * 1000.0, 3)
+        with self._master_lock:
+            return self._ingest_propositions(ep, raw_props, extraction_ms)
+
+    def _ingest_propositions(
+        self, ep: Episode, raw_props: list[dict[str, Any]], extraction_ms: float
+    ) -> IngestResult:
         source = self._ensure_source(ep)
         audit_ids: list[str] = []
-        stage_timings_ms: dict[str, float] = {}
+        stage_timings_ms = {"S1_extract": extraction_ms}
         claims_out: list[Claim] = []
         decisions_out: list[Decision] = []
         quarantined_out: list[dict[str, Any]] = []
@@ -1015,14 +1053,14 @@ class MemoryMeshEngine:
         all_transitions: dict[str, dict[str, Any]] = {}
         all_alerts: list[dict[str, Any]] = []
 
-        t_s1 = time.perf_counter()
-        raw_props = self._extract_raw_propositions(ep)
         episodic_entities: list[Entity] = []
-        stage_timings_ms["S1_extract"] = round((time.perf_counter() - t_s1) * 1000.0, 3)
 
         for raw_prop in raw_props:
             norm = self._normalize_hint(raw_prop, ep)
             modality = norm["modality"]
+
+            if not norm["subject"] or not norm["predicate"] or norm["predicate"] in {"greeting", "small_talk", "chit_chat"}:
+                continue
 
             if modality in _NON_FACT_MODALITIES:
                 skipped_info = {
@@ -1041,11 +1079,17 @@ class MemoryMeshEngine:
                 audit_ids.append(aud.entry_id)
                 continue
 
-            if modality == "RETRACTED":
+            if modality == "RETRACTED" and not norm["instruction_in_data"]:
                 ent_id = self.store.resolve_canonical_entity_id(norm["subject"])
                 pred_name = norm["predicate"].strip().lower()
-                for c in self._active_open_claims():
-                    if c.subject_uri == ent_id and (not pred_name or c.predicate.lower() == pred_name):
+                for c in self._active_open_claims(at_valid=ep.t_ref):
+                    if (c.subject_uri == ent_id and c.predicate.lower() == pred_name
+                            and c.context_frame.context_hash == norm["frame"].context_hash
+                            and c.t_valid_start <= _to_utc(ep.t_ref)
+                            and c.object_value == norm["object_value"]
+                            and (c.primary_source_id == ep.source_id
+                                 or (ep.channel_auth == "verified"
+                                     and ep.authority_tier == AuthorityTier.T1_SYSTEM_OF_RECORD))):
                         self.retract_assertion(c.claim_id, actor_id=ep.source_id, reason="episode_retracted")
                 continue
 
@@ -1180,135 +1224,163 @@ class MemoryMeshEngine:
             )
             assertion.claim_id = incoming_claim.claim_id
 
-            with self._slot_lock(incoming_claim.slot_key):
-                # Stage 2: 5-Channel Hybrid Candidate Discovery
-                t_s2 = time.perf_counter()
-                view_claims = [
-                    c
-                    for c in self._active_open_claims(at_valid=incoming_claim.t_valid_start)
-                    if c.predicate.strip().lower() not in _SLOT_REPAIR_EXEMPT
-                ]
-                cand_set = self.discoverer.discover(incoming_claim, view_claims)
-                stage_timings_ms["S2_discover"] = stage_timings_ms.get("S2_discover", 0.0) + round(
-                    (time.perf_counter() - t_s2) * 1000.0, 3
-                )
+            # Stage 2: 5-Channel Hybrid Candidate Discovery
+            t_s2 = time.perf_counter()
+            view_claims = [
+                c
+                for c in self._active_open_claims(at_valid=incoming_claim.t_valid_start)
+                if c.predicate.strip().lower() not in _SLOT_REPAIR_EXEMPT
+            ]
+            cand_set = self.discoverer.discover(incoming_claim, view_claims)
+            stage_timings_ms["S2_discover"] = stage_timings_ms.get("S2_discover", 0.0) + round(
+                (time.perf_counter() - t_s2) * 1000.0, 3
+            )
 
-                # Stage 3: Tiered Relation Classification
-                t_s3 = time.perf_counter()
-                relations: list[CandidateRelation] = [
-                    self.classifier.classify(incoming_claim, cand)
-                    for cand in cand_set.candidates
-                ]
-                stage_timings_ms["S3_classify"] = stage_timings_ms.get("S3_classify", 0.0) + round(
-                    (time.perf_counter() - t_s3) * 1000.0, 3
-                )
+            # Stage 3: Tiered Relation Classification
+            t_s3 = time.perf_counter()
+            relations: list[CandidateRelation] = [
+                self.classifier.classify(incoming_claim, cand)
+                for cand in cand_set.candidates
+            ]
+            stage_timings_ms["S3_classify"] = stage_timings_ms.get("S3_classify", 0.0) + round(
+                (time.perf_counter() - t_s3) * 1000.0, 3
+            )
 
-                # Stage 4: Deterministic Conflict Resolution Calculus
-                t_s4 = time.perf_counter()
-                integrity_blockers = ["SOURCE_QUARANTINED"] if (source.is_quarantined or self.cusum.is_flagged(ep.source_id)) else None
-                plan = resolve_conflict(
-                    incoming_claim,
-                    relations,
-                    policy=self.policy,
-                    integrity_blockers=integrity_blockers,
-                    instruction_in_data=injection_flag,
-                    supersession_cue=bool(norm["supersession_cue"]),
-                    ref_time=None,
-                )
+            # Stage 4: Deterministic Conflict Resolution Calculus
+            t_s4 = time.perf_counter()
+            integrity_blockers = ["SOURCE_QUARANTINED"] if (source.is_quarantined or self.cusum.is_flagged(ep.source_id)) else None
+            plan = resolve_conflict(
+                incoming_claim,
+                relations,
+                policy=self.policy,
+                integrity_blockers=integrity_blockers,
+                instruction_in_data=injection_flag,
+                supersession_cue=bool(norm["supersession_cue"]),
+                ref_time=None,
+            )
 
-                lead_rel = relations[0] if relations else None
-                decision = Decision(
-                    episode_id=ep.episode_id,
-                    incoming_claim_id=incoming_claim.claim_id,
-                    target_claim_ids=[s.target_claim_id for s in plan.steps if s.target_claim_id],
-                    action=plan.primary_action,
-                    relation_label=plan.steps[0].relation_label if plan.steps else RelationLabel.ORTHOGONAL,
-                    margin=plan.margin,
-                    incoming_score=plan.incoming_score,
-                    incumbent_score=plan.incumbent_score,
-                    scorecard=plan.scorecard,
-                    rationale=plan.rationale,
-                    json_patch=next((s.patch for s in plan.steps if s.patch), None),
-                    affected_claim_ids=[s.target_claim_id for s in plan.steps if s.target_claim_id],
-                    classifier_tier=lead_rel.classifier_tier if lead_rel else "L0_SYMBOLIC",
-                )
-                incoming_claim.decision_id = decision.decision_id
+            lead_rel = relations[0] if relations else None
+            decision = Decision(
+                episode_id=ep.episode_id,
+                incoming_claim_id=incoming_claim.claim_id,
+                target_claim_ids=[s.target_claim_id for s in plan.steps if s.target_claim_id],
+                action=plan.primary_action,
+                relation_label=plan.steps[0].relation_label if plan.steps else RelationLabel.ORTHOGONAL,
+                margin=plan.margin,
+                incoming_score=plan.incoming_score,
+                incumbent_score=plan.incumbent_score,
+                scorecard=plan.scorecard,
+                rationale=plan.rationale,
+                json_patch=next((s.patch for s in plan.steps if s.patch), None),
+                affected_claim_ids=[s.target_claim_id for s in plan.steps if s.target_claim_id],
+                classifier_tier=lead_rel.classifier_tier if lead_rel else "L0_SYMBOLIC",
+            )
+            incoming_claim.decision_id = decision.decision_id
 
-                is_functional = self.registry.is_functional(spec.name)
-                committed = self._apply_plan(
-                    incoming_claim,
-                    plan,
-                    ep,
-                    is_functional=is_functional,
-                    now=tx_now,
-                    audit_ids=audit_ids,
-                )
-                self.store.save_decision(decision)
-                decisions_out.append(decision)
-                claims_out.append(committed)
+            is_functional = self.registry.is_functional(spec.name)
+            committed = self._apply_plan(
+                incoming_claim,
+                plan,
+                ep,
+                is_functional=is_functional,
+                now=tx_now,
+                audit_ids=audit_ids,
+            )
+            self.store.save_decision(decision)
+            decisions_out.append(decision)
+            claims_out.append(committed)
 
-                aud_dec = self._append_audit(
-                    "CLAIM_DECISION",
-                    actor_id=ep.source_id,
-                    claim_id=committed.claim_id,
-                    decision_id=decision.decision_id,
-                    episode_id=ep.episode_id,
-                    payload={
-                        "action": decision.action.value,
-                        "margin": round(decision.margin, 6),
-                        "slot_key": committed.slot_key,
-                        "channels": cand_set.channels_summary,
-                    },
-                )
-                audit_ids.append(aud_dec.entry_id)
-                stage_timings_ms["S4_resolve"] = stage_timings_ms.get("S4_resolve", 0.0) + round(
-                    (time.perf_counter() - t_s4) * 1000.0, 3
-                )
+            if (
+                ep.structured_hints is None
+                and committed.status == ClaimStatus.ACTIVE
+                and norm["predicate"].strip().lower() == "name"
+                and isinstance(norm["object_value"], str)
+                and norm["object_value"].strip()
+            ):
+                ent = self.store.get_entity(subj_res.entity_id)
+                alias_str = norm["object_value"].strip()
+                alias_low = alias_str.lower()
+                if ent is not None and all(a.normalized != alias_low for a in ent.aliases):
+                    updated_ent = ent.model_copy(
+                        deep=True,
+                        update={
+                            "aliases": [
+                                *ent.aliases,
+                                Alias(
+                                    entity_id=ent.entity_id,
+                                    surface=alias_str,
+                                    normalized=alias_low,
+                                    t_valid_start=_to_utc(ep.t_ref),
+                                    source_id=ep.source_id,
+                                ),
+                            ]
+                        },
+                    )
+                    self.store.upsert_entity(updated_ent)
 
-                # Stage 5: JTMS Dependency Wiring, Constraint Alerts, Cascade & Reinstatement
-                t_s5 = time.perf_counter()
+
+            aud_dec = self._append_audit(
+                "CLAIM_DECISION",
+                actor_id=ep.source_id,
+                claim_id=committed.claim_id,
+                decision_id=decision.decision_id,
+                episode_id=ep.episode_id,
+                payload={
+                    "action": decision.action.value,
+                    "margin": round(decision.margin, 6),
+                    "slot_key": committed.slot_key,
+                    "channels": cand_set.channels_summary,
+                },
+            )
+            audit_ids.append(aud_dec.entry_id)
+            stage_timings_ms["S4_resolve"] = stage_timings_ms.get("S4_resolve", 0.0) + round(
+                (time.perf_counter() - t_s4) * 1000.0, 3
+            )
+
+            # Stage 5: JTMS Dependency Wiring, Constraint Alerts, Cascade & Reinstatement
+            t_s5 = time.perf_counter()
+            if committed.status in {ClaimStatus.ACTIVE, ClaimStatus.DISPUTED}:
+                seed_ids = [committed.claim_id]
+                alerts = []
                 if committed.status == ClaimStatus.ACTIVE:
-                    seed_ids = self._wire_dependencies_for_claim(committed, norm["dependency_hints"])
+                    seed_ids.extend(self._wire_dependencies_for_claim(committed, norm["dependency_hints"]))
                     alerts, new_witness_ids = self._materialize_constraint_witnesses(
-                        tx_now,
-                        ep.episode_id,
-                        audit_ids,
-                        valid_ref=_to_utc(ep.t_ref),
+                        tx_now, ep.episode_id, audit_ids, valid_ref=_to_utc(ep.t_ref),
                     )
                     all_alerts.extend(a.model_dump() for a in alerts)
                     seed_ids.extend(new_witness_ids)
-                    for step in plan.steps:
-                        if step.target_claim_id:
-                            seed_ids.append(step.target_claim_id)
+                for step in plan.steps:
+                    if step.target_claim_id:
+                        seed_ids.append(step.target_claim_id)
 
-                    self._sync_jtms_from_store()
-                    transitions = self.jtms.propagate_change(list(dict.fromkeys(seed_ids)))
-                    self._persist_jtms_nodes(
-                        transitions,
-                        actor_id=ep.source_id,
-                        episode_id=ep.episode_id,
-                        audit_ids=audit_ids,
-                    )
-                    all_transitions.update(transitions)
-
-                    resolved_witness_ids = [
-                        cid
-                        for cid, info in transitions.items()
-                        if info.get("event_action") == "INVALIDATES"
-                        and (c_obj := self.store.get_claim(cid)) is not None
-                        and c_obj.predicate == "constraint_violation"
-                    ]
-                    repair_transitions = self._attempt_constraint_repair_reinstatement(
-                        resolved_witness_ids,
-                        alerts,
-                        actor_id=ep.source_id,
-                        episode_id=ep.episode_id,
-                        audit_ids=audit_ids,
-                    )
-                    all_transitions.update(repair_transitions)
-                stage_timings_ms["S5_jtms"] = stage_timings_ms.get("S5_jtms", 0.0) + round(
-                    (time.perf_counter() - t_s5) * 1000.0, 3
+                self._sync_jtms_from_store()
+                transitions = self.jtms.propagate_change(list(dict.fromkeys(seed_ids)))
+                self._persist_jtms_nodes(
+                    transitions,
+                    actor_id=ep.source_id,
+                    episode_id=ep.episode_id,
+                    audit_ids=audit_ids,
                 )
+                all_transitions.update(transitions)
+
+                resolved_witness_ids = [
+                    cid
+                    for cid, info in transitions.items()
+                    if info.get("event_action") == "INVALIDATES"
+                    and (c_obj := self.store.get_claim(cid)) is not None
+                    and c_obj.predicate == "constraint_violation"
+                ]
+                repair_transitions = self._attempt_constraint_repair_reinstatement(
+                    resolved_witness_ids,
+                    alerts,
+                    actor_id=ep.source_id,
+                    episode_id=ep.episode_id,
+                    audit_ids=audit_ids,
+                )
+                all_transitions.update(repair_transitions)
+            stage_timings_ms["S5_jtms"] = stage_timings_ms.get("S5_jtms", 0.0) + round(
+                (time.perf_counter() - t_s5) * 1000.0, 3
+            )
 
         return IngestResult(
             episode_id=ep.episode_id,
@@ -1332,15 +1404,31 @@ class MemoryMeshEngine:
         t_retract: datetime | None = None,
     ) -> dict[str, Any]:
         """Retract claim_id non-destructively, restore superseded predecessors, and propagate JTMS."""
+        with self._master_lock:
+            return self._retract_assertion(claim_id, actor_id, reason, t_retract=t_retract)
+
+    def _retract_assertion(
+        self, claim_id: str, actor_id: str, reason: str, *, t_retract: datetime | None
+    ) -> dict[str, Any]:
         target = self.store.get_claim(claim_id)
         if target is None:
             raise KeyError(f"Unknown claim_id: {claim_id}")
+        if target.t_tx_end is not None or target.status == ClaimStatus.REJECTED:
+            return {
+                "retracted_claim_id": claim_id,
+                "reinstated_claim_ids": [],
+                "jtms_transitions": {},
+                "audit_entry_ids": [],
+                "state_hash": self.get_state_hash(),
+            }
 
         effective_tx = (
             _to_utc(t_retract)
             if t_retract is not None
             else max(_utc_now(), self._latest_tx_time(), _to_utc(target.t_tx_start))
         )
+        if effective_tx < _to_utc(target.t_tx_start):
+            raise ValueError("Retraction time precedes the claim's transaction start")
 
         retracted = target.model_copy(
             deep=True,
@@ -1400,13 +1488,10 @@ class MemoryMeshEngine:
             reinstated_claim_ids.append(restored.claim_id)
             seed_ids.append(restored.claim_id)
 
-            # Rebind downstream justifications referencing prev.claim_id or claim_id
+            # A justification for the retracted value cannot be satisfied by its predecessor.
             for just in self.store.all_justifications():
-                if prev.claim_id in just.in_claims or claim_id in just.in_claims:
-                    new_in = [
-                        restored.claim_id if cid in (prev.claim_id, claim_id) else cid
-                        for cid in just.in_claims
-                    ]
+                if prev.claim_id in just.in_claims:
+                    new_in = [restored.claim_id if cid == prev.claim_id else cid for cid in just.in_claims]
                     self.store.add_justification(
                         Justification(
                             target_claim_id=just.target_claim_id,

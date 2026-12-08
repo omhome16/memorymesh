@@ -142,7 +142,7 @@ export function BlastRadiusDag({
       });
     }
     return laidOut;
-  }, [dag.nodes, selectedClaimId]);
+  }, [dag, selectedClaimId]);
 
   const flowEdges: Edge[] = useMemo(
     () =>

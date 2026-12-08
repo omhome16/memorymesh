@@ -436,6 +436,7 @@ class QuerySpec(BaseModel):
     top_k: int = Field(default=10, ge=1, le=200)
     include_proof: bool = True
     include_disputed: bool = True
+    skip_synthesis: bool = False
 
 
 class ProofCertificate(BaseModel):

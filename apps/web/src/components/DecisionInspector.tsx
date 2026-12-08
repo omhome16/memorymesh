@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Gavel,
   History,
+  MapPin,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -22,9 +23,11 @@ import type {
   Opinion,
 } from "@/lib/types";
 import { TernarySimplexPlot } from "./TernarySimplexPlot";
+import { claimDecision } from "./Reconciliation";
 
 interface DecisionInspectorProps {
   history: ClaimHistoryResponse | null;
+  visibleInView?: boolean;
   loading: boolean;
   conflicts: ConflictsResponse | null;
   busyAction: string | null;
@@ -46,6 +49,7 @@ function friendlySourceTier(tier: string): string {
 
 export function DecisionInspector({
   history,
+  visibleInView,
   loading,
   conflicts,
   busyAction,
@@ -58,14 +62,7 @@ export function DecisionInspector({
   const [showMore, setShowMore] = useState(false);
 
   const claim = history?.claim ?? null;
-  const primaryDecision = useMemo(() => {
-    if (!history || history.decisions.length === 0) return null;
-    if (claim?.decision_id) {
-      const exact = history.decisions.find((d) => d.decision_id === claim.decision_id);
-      if (exact) return exact;
-    }
-    return history.decisions[history.decisions.length - 1];
-  }, [history, claim?.decision_id]);
+  const primaryDecision = claimDecision(history);
 
   const waterfall = useMemo(
     () => extractDominanceWaterfall(primaryDecision),
@@ -93,7 +90,6 @@ export function DecisionInspector({
     );
   }, [claim, conflicts]);
 
-  const allDisputedClusters = conflicts?.disputed_clusters ?? [];
   const statusMeta = claim ? getStatusMeta(claim.status) : null;
   const actionMeta = primaryDecision ? getActionMeta(primaryDecision.action) : null;
 
@@ -108,7 +104,7 @@ export function DecisionInspector({
   if (!claim || !statusMeta) {
     return (
       <div className="p-4 text-center text-xs text-[var(--ink-secondary)]">
-        Click any node in the graph above or start the conversation on the left to inspect trust, sources, and history.
+        Select a graph claim to inspect its source, confidence, and decision.
       </div>
     );
   }
@@ -118,19 +114,17 @@ export function DecisionInspector({
       100,
   );
 
-  const activeCluster = disputedCluster ?? (allDisputedClusters[0] ?? null);
-
   return (
     <div className="space-y-3">
       {/* Unresolved Conflict Action Box */}
-      {activeCluster && activeCluster.claims.length > 1 ? (
+      {disputedCluster && disputedCluster.claims.length > 1 ? (
         <div className="space-y-2 rounded-xl border border-rose-300/60 bg-rose-500/10 p-3">
           <div className="flex items-center gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">
             <Gavel className="h-3.5 w-3.5" />
             Choose which statement to keep
           </div>
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            {activeCluster.claims.map((cand) => (
+          <div className="grid gap-1.5">
+            {disputedCluster.claims.map((cand) => (
               <button
                 key={cand.claim_id}
                 type="button"
@@ -157,57 +151,50 @@ export function DecisionInspector({
             type="text"
             value={resolveRationale}
             onChange={(e) => setResolveRationale(e.target.value)}
+            aria-label="Reason for resolving the conflict"
             placeholder="Reason..."
             className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--ink-primary)] outline-none focus:border-rose-500"
           />
         </div>
       ) : null}
 
-      {/* Main Selected Belief Summary */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-[var(--ink-secondary)]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-primary)]">
-              <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
-              {statusMeta.label}
-            </span>
-            {actionMeta ? (
-              <>
-                <span className="text-[var(--ink-muted)]">·</span>
-                <span>{actionMeta.label}</span>
-              </>
-            ) : null}
+      <div className="space-y-4">
+        <div className="flex items-center gap-3">
+          <span className="detail-icon"><MapPin size={19} aria-hidden="true" /></span>
+          <h2 className="min-w-0 flex-1 break-words text-[1.45rem] font-bold leading-tight tracking-tight">
+            {formatClaimValue(claim.object_value)}
+          </h2>
+          <span className="detail-badge">
+            {claim.status === "ACTIVE" ? (visibleInView === false ? "Outside view" : "Current") : statusMeta.label}
+          </span>
+        </div>
+
+        <section>
+          <h3 className="detail-label">Claim</h3>
+          <p className="detail-quote">{claim.surface_text || formatClaimValue(claim.object_value)}</p>
+        </section>
+        <dl className="detail-facts">
+          <div><dt>Source</dt><dd>{claim.primary_source_id}</dd><dd>{friendlySourceTier(claim.authority_tier)}</dd></div>
+          <div><dt>Type</dt><dd>{claim.predicate.replaceAll("_", " ")}</dd></div>
+          <div><dt>Recorded</dt><dd><time dateTime={claim.t_tx_start}>{claim.t_tx_start.slice(0, 16).replace("T", " ")} UTC</time></dd></div>
+          <div><dt>Context</dt><dd>{formatContextFrameLabel(claim.context_frame.dimensions)}</dd></div>
+          <div className="col-span-2"><dt>Valid time</dt><dd>{claim.t_valid_start.slice(0, 10)} → {claim.t_valid_end?.slice(0, 10) ?? "Open"}</dd></div>
+        </dl>
+        <section className="detail-confidence">
+          <h3 className="detail-label">Confidence</h3>
+          <div className="flex items-center gap-3">
+            <meter aria-label="Claim confidence" min={0} max={100} value={confidencePct} />
+            <span className="shrink-0 font-mono text-xs">{confidencePct}%</span>
           </div>
-          <span className="font-mono text-xs font-medium text-[var(--truth-emerald)] tabular-nums">
-            {confidencePct}% trusted
-          </span>
-        </div>
+        </section>
 
-        <p className="text-sm font-medium leading-snug text-[var(--ink-primary)]">
-          {claim.surface_text ||
-            `${claim.predicate.replace(/_/g, " ")}: ${formatClaimValue(claim.object_value)}`}
-        </p>
-
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--ink-secondary)]">
-          <span>
-            <strong className="font-medium text-[var(--ink-primary)]">From:</strong>{" "}
-            {claim.primary_source_id} ({friendlySourceTier(claim.authority_tier)})
-          </span>
-          <span>
-            <strong className="font-medium text-[var(--ink-primary)]">Context:</strong>{" "}
-            {formatContextFrameLabel(claim.context_frame.dimensions)}
-          </span>
-          <span>
-            <strong className="font-medium text-[var(--ink-primary)]">Valid:</strong>{" "}
-            {claim.t_valid_start.slice(0, 10)} → {claim.t_valid_end ? claim.t_valid_end.slice(0, 10) : "Now"}
-          </span>
-        </div>
-
-        {primaryDecision?.rationale ? (
-          <p className="rounded-lg bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-secondary)]">
-            {primaryDecision.rationale}
-          </p>
-        ) : null}
+        {primaryDecision?.rationale && (
+          <details className="detail-rationale" open>
+            <summary>Why this changed</summary>
+            <p>{primaryDecision.rationale}</p>
+            {actionMeta && <p className="pt-0 font-semibold">{actionMeta.label}</p>}
+          </details>
+        )}
 
         {/* Progressive Disclosure for Trust Bars, Triangle, Revisions & Retract */}
         <button

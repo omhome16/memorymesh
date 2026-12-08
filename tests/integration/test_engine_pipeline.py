@@ -658,6 +658,13 @@ def test_disputed_deadlock_and_retroactive_correction() -> None:
             [{"subject": "EU Service", "predicate": "log_retention_days", "object_value": "90 days", "frame": {"region": "eu"}}],
         )
     )
+    dependent = eng.ingest_episode(
+        _ep("ep_dep_dispute", "The export is cleared under policy A.", "eng", "eng",
+            AuthorityTier.T2_OWNER_OR_EXEC, 22, [{
+                "subject": "Export", "predicate": "release_cleared", "object_value": True,
+                "dependency_hints": [r_d1.claims[0].claim_id],
+            }], hour=12)
+    ).claims[0]
     r_d2 = eng.ingest_episode(
         _ep(
             "ep_d2",
@@ -675,6 +682,7 @@ def test_disputed_deadlock_and_retroactive_correction() -> None:
     c_d2 = eng.store.get_claim(r_d2.claims[0].claim_id)
     assert c_d1 is not None and c_d1.status == ClaimStatus.DISPUTED
     assert c_d2 is not None and c_d2.status == ClaimStatus.DISPUTED
+    assert eng.store.get_claim(dependent.claim_id).status == ClaimStatus.STALE_DEPENDENCY
 
     # Retroactive correction + 2D time travel (Aug 1 -> Aug 18 -> Sept 5 corrects start to Aug 20)
     eng.ingest_episode(
@@ -831,6 +839,10 @@ def test_retraction_reinstatement_shadow_simulation_and_ledger_integrity() -> No
     prod_now = eng.store.query_visible(t_valid=_dt(12), frame=ContextFrame(dimensions={"env": "prod"}))
     assert [c.object_value for c in prod_now if c.predicate == "runs_runtime"] == ["3.10"]
     assert eng.verify_audit_chain() == (True, None)
+    before_retry = eng.get_state_hash()
+    again = eng.retract_assertion(c2_id, actor_id="admin", reason="retried_request")
+    assert again["reinstated_claim_ids"] == []
+    assert eng.get_state_hash() == before_retry
 
 
 def test_entity_resolver_pronoun_quarantine_hybrid_merge_and_split() -> None:

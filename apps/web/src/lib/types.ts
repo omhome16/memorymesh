@@ -558,6 +558,7 @@ export interface RagCompareResponse {
     frame_leaks: number;
     total_leaks: number;
     synthesized_answer: string;
+    answer_kind?: "model" | "extractive";
   };
 }
 
@@ -656,6 +657,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  streaming?: boolean;
   senderLabel?: string;
   authorityLabel?: string;
   turnLabel?: string;

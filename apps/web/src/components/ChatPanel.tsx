@@ -8,13 +8,17 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  MessageCircle,
   RotateCcw,
 } from "lucide-react";
 import type { ChatMessage, ChatToolCall } from "@/lib/types";
+import { MarkdownMessage } from "@/components/MarkdownMessage";
+import { getActionMeta } from "@/lib/epistemic";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
   sending: boolean;
+  hasClaims: boolean;
   onResetAll: () => void;
   onSendMessage: (payload: {
     message: string;
@@ -119,9 +123,81 @@ function ToolCallRow({ tc }: { tc: ChatToolCall }) {
   );
 }
 
+function MemoryTraceDisclosure({ toolCalls }: { toolCalls: ChatToolCall[] }) {
+  const [traceOpen, setTraceOpen] = useState(false);
+
+  const primary = toolCalls[0];
+  const toolTitles = Array.from(
+    new Set(toolCalls.map((tc) => TOOL_LABELS[tc.tool_name] ?? tc.tool_name)),
+  ).join(" · ");
+
+  const rawActions = toolCalls.flatMap((tc) => {
+    const acts = (tc.result as { actions?: unknown })?.actions;
+    return Array.isArray(acts) ? acts.map((a) => String(a)) : [];
+  });
+  const totalClaims = toolCalls.reduce((acc, tc) => {
+    const cls = (tc.result as { claims?: unknown })?.claims;
+    return acc + (Array.isArray(cls) ? cls.length : 0);
+  }, 0);
+  const totalLatencyMs = Math.round(
+    toolCalls.reduce((acc, tc) => acc + Number(tc.latency_ms || 0), 0),
+  );
+
+  const primaryAction = rawActions[0];
+  const actionMeta =
+    primaryAction && ["ADD", "REPLACE", "MODIFY", "COEXIST", "REJECT", "DISPUTED"].includes(primaryAction)
+      ? getActionMeta(primaryAction as Parameters<typeof getActionMeta>[0])
+      : null;
+
+  return (
+    <div className="pt-1">
+      <button
+        type="button"
+        onClick={() => setTraceOpen((v) => !v)}
+        aria-expanded={traceOpen}
+        className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+      >
+        <ToolGlyph status={primary.status} />
+        <span className="font-medium text-[var(--ink-primary)]">Memory trace</span>
+        <span className="text-[var(--ink-muted)]">·</span>
+        <span>{toolTitles}</span>
+        {actionMeta ? (
+          <span className={`rounded border px-1.5 py-0.2 text-[10px] font-medium ${actionMeta.badgeClass}`}>
+            {actionMeta.label}
+          </span>
+        ) : null}
+        {totalClaims > 0 ? (
+          <span className="text-[var(--ink-muted)]">
+            {totalClaims} {totalClaims === 1 ? "claim" : "claims"}
+          </span>
+        ) : null}
+        {totalLatencyMs > 0 ? (
+          <span className="font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+            {totalLatencyMs} ms
+          </span>
+        ) : null}
+        {traceOpen ? (
+          <ChevronDown className="h-3 w-3 text-[var(--ink-muted)]" />
+        ) : (
+          <ChevronRight className="h-3 w-3 text-[var(--ink-muted)]" />
+        )}
+      </button>
+
+      {traceOpen ? (
+        <div className="mt-2 space-y-1.5">
+          {toolCalls.map((tc) => (
+            <ToolCallRow key={tc.id} tc={tc} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function ChatPanel({
   messages,
   sending,
+  hasClaims,
   onResetAll,
   onSendMessage,
 }: ChatPanelProps) {
@@ -153,18 +229,17 @@ export function ChatPanel({
       aria-label="Conversation"
       className="flex h-full min-h-0 flex-col bg-[var(--bg-surface)]"
     >
-      {/* Flush 44px Panel Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-5">
-        <h2 className="text-[13px] font-medium tracking-[-0.01em] text-[var(--ink-primary)]">
-          Conversation
+      <div className="workbench-panel-header">
+        <h2 className="workbench-panel-title flex items-center gap-2">
+          <MessageCircle className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" /> Conversation
         </h2>
 
-        {messages.length > 0 ? (
+        {messages.length > 0 || hasClaims ? (
           <button
             type="button"
             disabled={sending}
             onClick={onResetAll}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--ink-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] disabled:opacity-40"
+            className="workbench-status"
           >
             <RotateCcw className="h-3 w-3" />
             Reset
@@ -172,18 +247,26 @@ export function ChatPanel({
         ) : null}
       </div>
 
-      {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto px-5 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5" role="log" aria-label="Messages" aria-live="off">
         <div className="mx-auto flex min-h-full max-w-[640px] flex-col">
           {messages.length === 0 ? (
             <div className="my-auto py-8">
-              <h1 className="text-xl font-medium tracking-[-0.02em] text-[var(--ink-primary)]">
-                Blank memory workspace.
-              </h1>
-              <p className="mt-2 max-w-md text-[13px] leading-[1.6] text-[var(--ink-secondary)]">
-                Nothing is preloaded. Send your first message below to save facts, ask questions,
-                or test rumors and conflicting updates live against the graph.
+              <h3 className="workbench-panel-title">
+                {hasClaims ? "Ask about a saved memory" : "Blank memory workspace."}
+              </h3>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--ink-secondary)]">
+                {hasClaims ? "Saved claims are available in the graph." :
+                  "Save a fact, then tell MemoryMesh what changed. The graph keeps the earlier decision available to inspect."}
               </p>
+              {!hasClaims && !sending && (
+                <button
+                  type="button"
+                  className="mt-4 rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+                  onClick={() => setDraft("Remember that I live in Austin.")}
+                >
+                  Try “Remember that I live in Austin.”
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-6">
@@ -197,7 +280,7 @@ export function ChatPanel({
                           {msg.authorityLabel}
                         </span>
                       ) : null}
-                      <div className="max-w-[84%] whitespace-pre-line rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[14px] leading-[1.55] text-[var(--ink-primary)]">
+                      <div className="max-w-[91%] whitespace-pre-line rounded-xl border border-[var(--border-hairline)] bg-[var(--accent-soft)] px-4 py-3 text-[15px] leading-relaxed break-words">
                         {msg.content}
                       </div>
                     </div>
@@ -205,26 +288,34 @@ export function ChatPanel({
                 }
 
                 return (
-                  <div key={msg.id} className="space-y-2.5">
-                    {msg.toolCalls && msg.toolCalls.length > 0 ? (
-                      <div className="space-y-1.5">
-                        {msg.toolCalls.map((tc) => (
-                          <ToolCallRow key={tc.id} tc={tc} />
-                        ))}
-                      </div>
-                    ) : null}
+                  <div key={msg.id} className="space-y-2">
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 break-words">
+                      {msg.streaming && !msg.content ? (
+                        <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ink-primary)]" />
+                          <span role="status">Checking memory…</span>
+                        </div>
+                      ) : (
+                        <>
+                          <MarkdownMessage content={msg.content} />
+                          {msg.streaming ? (
+                            <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-[var(--ink-primary)] align-middle" />
+                          ) : null}
+                        </>
+                      )}
+                    </div>
 
-                    <p className="text-[14px] leading-[1.6] text-[var(--ink-primary)]">
-                      {msg.content}
-                    </p>
+                    {msg.toolCalls && msg.toolCalls.length > 0 ? (
+                      <MemoryTraceDisclosure toolCalls={msg.toolCalls} />
+                    ) : null}
                   </div>
                 );
               })}
 
-              {sending ? (
+              {sending && !messages[messages.length - 1]?.streaming ? (
                 <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ink-primary)]" />
-                  <span>Thinking…</span>
+                  <span role="status">Checking memory…</span>
                 </div>
               ) : null}
               <div ref={scrollEndRef} />
@@ -242,24 +333,30 @@ export function ChatPanel({
           }}
           className="mx-auto max-w-[640px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 transition-colors focus-within:border-[var(--ink-secondary)]"
         >
-          <input
-            type="text"
+          <textarea
+            rows={2}
             value={draft}
             disabled={sending}
             onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void submitText(draft);
+              }
+            }}
             placeholder="Message MemoryMesh…"
             aria-label="Chat message input"
-            className="w-full bg-transparent text-[14px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none disabled:opacity-50"
+            className="block w-full resize-y bg-transparent px-1 py-1 text-[15px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none disabled:opacity-50"
           />
 
           <div className="mt-2 flex items-center justify-between gap-2">
-            <label className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+            <label className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
               <span>Source</span>
               <select
                 value={sourceOptionId}
                 onChange={(e) => setSourceOptionId(e.target.value)}
                 aria-label="Message sender role"
-                className="cursor-pointer bg-transparent text-[11px] font-medium text-[var(--ink-secondary)] outline-none hover:text-[var(--ink-primary)]"
+                className="max-w-full cursor-pointer rounded-md bg-[var(--bg-surface)] px-1.5 py-2 text-xs font-medium text-[var(--ink-primary)]"
               >
                 {SOURCE_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -273,9 +370,10 @@ export function ChatPanel({
               type="submit"
               disabled={sending || !draft.trim()}
               aria-label="Send message"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ink-primary)] text-[var(--bg-surface)] transition hover:opacity-85 disabled:opacity-30"
+              className="workbench-primary shrink-0"
             >
               <ArrowUp className="h-3.5 w-3.5" />
+              Send
             </button>
           </div>
         </form>

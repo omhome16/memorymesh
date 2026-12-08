@@ -7,6 +7,7 @@ import copy
 import json
 import re
 import socket
+import threading
 import time
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -34,6 +35,15 @@ from memorymesh.domain.models import (
 )
 from memorymesh.domain.registry import PredicateRegistry
 from memorymesh.engine import IngestResult, MemoryMeshEngine, _INJECTION_RE
+from memorymesh.frames.lattice import frames_overlap
+from memorymesh.intent_router import build_chat_reply, classify_intent, is_diet_interest_correction
+from memorymesh.chat_synthesis import (
+    build_write_reply,
+    format_facts_block,
+    is_disputed_or_blocked_query,
+    retrieve_claims_for_chat,
+    synthesize_grounded_reply,
+)
 from memorymesh.provenance.ledger import GENESIS_HASH, LedgerVerifier
 from memorymesh.providers.llm_router import ChatToolOp, LLMRouter
 from memorymesh.providers.local_ml import LocalMLProvider
@@ -307,7 +317,7 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
     )
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "*"],
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -318,7 +328,8 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
     application.state.store_mode = store_mode
     application.state.backend_status = backend_status
     application.state.naive_rag = NaiveVectorRAGStore()
-    application.state.subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+    subscribers: dict[asyncio.Queue[dict[str, Any]], asyncio.AbstractEventLoop] = {}
+    event_lock = threading.Lock()
     application.state.event_history: list[dict[str, Any]] = []
     application.state.stage_timings_history: dict[str, list[float]] = {}
     application.state.tamper_backup: dict[str, Any] | None = None
@@ -331,14 +342,20 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             "timestamp": _utc_now().isoformat(),
             "data": data,
         }
-        application.state.event_history.append(packet)
-        if len(application.state.event_history) > 200:
-            application.state.event_history = application.state.event_history[-200:]
-        for q in list(application.state.subscribers):
+        def _deliver(queue: asyncio.Queue[dict[str, Any]]) -> None:
             try:
-                q.put_nowait(packet)
+                queue.put_nowait(packet)
             except asyncio.QueueFull:
                 pass
+
+        with event_lock:
+            application.state.event_history.append(packet)
+            del application.state.event_history[:-200]
+            for queue, loop in subscribers.items():
+                try:
+                    loop.call_soon_threadsafe(_deliver, queue)
+                except RuntimeError:
+                    pass  # A disconnected subscriber's loop may already have closed.
 
     def _record_pipeline_timings(timings: dict[str, float]) -> None:
         hist: dict[str, list[float]] = application.state.stage_timings_history
@@ -375,11 +392,12 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
 
     def _reset_state() -> None:
         eng: MemoryMeshEngine = application.state.engine
-        if isinstance(eng.store, InMemoryStore):
-            eng.store.clear()
-        else:
-            # Fresh in-memory engine or clear if polyglot isn't resettable easily
-            eng.store = InMemoryStore()
+        if not isinstance(eng.store, InMemoryStore):
+            raise HTTPException(
+                status_code=409,
+                detail="Workspace reset is available in in-memory mode. The persistent store was preserved.",
+            )
+        eng.store.clear()
         application.state.engine = MemoryMeshEngine(
             store=eng.store,
             registry=eng.registry,
@@ -390,6 +408,10 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
         application.state.naive_rag.clear()
         application.state.tamper_backup = None
         application.state.stage_timings_history.clear()
+        with event_lock:
+            application.state.event_history.clear()
+        application.state.scenario_runs.clear()
+        application.state.last_benchmark_report = None
 
     def _effective_audit_entries() -> list[Any]:
         entries = application.state.engine.store.all_audit_entries()
@@ -474,7 +496,7 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             entities = list(req.entities)
             pred_hints = list(req.predicate_hints)
             frame = ContextFrame(dimensions=req.frame)
-            if eng.llm_router.settings.gemini_api_key or eng.llm_router.settings.groq_api_key:
+            if eng.llm_router.available:
                 try:
                     parsed = eng.llm_router.parse_query(req.query_text, t_now=_utc_now().isoformat())
                     mode = parsed.mode
@@ -527,42 +549,30 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
         all_entities = eng.store.all_entities()
         vt = _parse_iso_dt(t_valid)
         tt = _parse_iso_dt(t_tx)
+        now = _utc_now()
+        historical = vt is not None or tt is not None
 
         snapshot_statuses = {
             ClaimStatus.ACTIVE,
             ClaimStatus.MODIFIED,
             ClaimStatus.STALE_DEPENDENCY,
             ClaimStatus.DISPUTED,
-            ClaimStatus.SUPERSEDED,
         }
+        if historical:
+            snapshot_statuses.add(ClaimStatus.SUPERSEDED)
 
         filtered_claims: list[Claim] = []
         visibility_map: dict[str, bool] = {}
-
-        if vt is not None or tt is not None:
-            for c in all_claims:
-                is_vis = c.status != ClaimStatus.REJECTED and claim_matches_visible(
-                    c,
-                    t_valid=vt,
-                    t_tx=tt,
-                    statuses=snapshot_statuses,
-                )
-                visibility_map[c.claim_id] = is_vis
-                if include_history is True or is_vis:
-                    filtered_claims.append(c)
-        elif include_history is False:
-            for c in all_claims:
-                is_vis = c.t_tx_end is None and c.status in {
-                    ClaimStatus.ACTIVE,
-                    ClaimStatus.STALE_DEPENDENCY,
-                    ClaimStatus.DISPUTED,
-                }
-                visibility_map[c.claim_id] = is_vis
-                if is_vis:
-                    filtered_claims.append(c)
-        else:
-            for c in all_claims:
-                visibility_map[c.claim_id] = c.t_tx_end is None and c.status != ClaimStatus.REJECTED
+        show_history = include_history if include_history is not None else not historical
+        for c in all_claims:
+            is_vis = claim_matches_visible(
+                c,
+                t_valid=vt if historical else now,
+                t_tx=tt or now,
+                statuses=snapshot_statuses,
+            )
+            visibility_map[c.claim_id] = is_vis
+            if show_history or is_vis:
                 filtered_claims.append(c)
 
         nodes = [
@@ -624,7 +634,7 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             "entities": [e.model_dump(mode="json") for e in all_entities],
             "metrics": {
                 "total_claims": len(all_claims),
-                "visible_claims": len(filtered_claims),
+                "visible_claims": sum(visibility_map.values()),
                 "active_count": status_counts[ClaimStatus.ACTIVE.value],
                 "superseded_count": status_counts[ClaimStatus.SUPERSEDED.value],
                 "modified_count": status_counts[ClaimStatus.MODIFIED.value],
@@ -692,7 +702,8 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
     def list_conflicts() -> dict[str, Any]:
         eng: MemoryMeshEngine = application.state.engine
         all_claims = eng.store.all_claims()
-        disputed = [c.model_dump(mode="json") for c in all_claims if c.status == ClaimStatus.DISPUTED]
+        disputed = [c.model_dump(mode="json") for c in all_claims
+                    if c.status == ClaimStatus.DISPUTED and c.t_tx_end is None]
         stale = [c.model_dump(mode="json") for c in all_claims if c.status == ClaimStatus.STALE_DEPENDENCY]
         rejected = [c.model_dump(mode="json") for c in all_claims if c.status == ClaimStatus.REJECTED]
         witnesses = [
@@ -717,24 +728,35 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
         *,
         actor_id: str,
         rationale: str,
+        conflict_id: str,
     ) -> dict[str, Any]:
         eng: MemoryMeshEngine = application.state.engine
         winner = eng.store.get_claim(winner_id)
         if winner is None:
             raise HTTPException(status_code=404, detail=f"Unknown claim_id: {winner_id}")
+        if winner.status != ClaimStatus.DISPUTED or winner.t_tx_end is not None:
+            raise HTTPException(status_code=409, detail="The winner must be an open disputed claim")
 
         now = max(_utc_now(), eng._latest_tx_time())
         peers = [
             c
             for c in eng.store.get_slot_claims(winner.slot_key, include_superseded=False)
             if c.claim_id != winner.claim_id
-            and c.status in {ClaimStatus.DISPUTED, ClaimStatus.ACTIVE, ClaimStatus.STALE_DEPENDENCY}
+            and c.t_tx_end is None and c.status == ClaimStatus.DISPUTED
         ]
         for edge in eng.store.get_edges(node_id=winner.claim_id, edge_type="CONTRADICTS"):
             other_id = edge.dst_id if edge.src_id == winner.claim_id else edge.src_id
             other = eng.store.get_claim(other_id)
-            if other is not None and other.claim_id != winner.claim_id and all(p.claim_id != other.claim_id for p in peers):
+            if (other is not None and other.claim_id != winner.claim_id
+                    and other.t_tx_end is None and other.status == ClaimStatus.DISPUTED
+                    and all(p.claim_id != other.claim_id for p in peers)):
                 peers.append(other)
+        peers = [peer for peer in peers
+                 if frames_overlap(peer.context_frame, winner.context_frame)
+                 and (peer.t_valid_end is None or winner.t_valid_start < peer.t_valid_end)
+                 and (winner.t_valid_end is None or peer.t_valid_start < winner.t_valid_end)]
+        if conflict_id != winner_id and not any(peer.claim_id == conflict_id for peer in peers):
+            raise HTTPException(status_code=409, detail="The winner does not belong to the requested conflict")
 
         superseded_ids: list[str] = []
         for peer in peers:
@@ -802,11 +824,14 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
         req: ResolveConflictRequest | None = None,
     ) -> dict[str, Any]:
         body = req or ResolveConflictRequest()
-        return _resolve_conflict_core(
-            body.winner_claim_id or claim_id,
-            actor_id=body.actor_id,
-            rationale=body.rationale,
-        )
+        eng: MemoryMeshEngine = application.state.engine
+        with eng._master_lock:
+            return _resolve_conflict_core(
+                body.winner_claim_id or claim_id,
+                actor_id=body.actor_id,
+                rationale=body.rationale,
+                conflict_id=claim_id,
+            )
 
     @application.post("/v1/evidence/{claim_id}/retract")
     def retract_evidence(claim_id: str, req: RetractRequest | None = None) -> dict[str, Any]:
@@ -923,22 +948,25 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
     async def events_stream(once: bool = Query(default=False)) -> StreamingResponse:
         async def _generator() -> AsyncIterator[str]:
             eng: MemoryMeshEngine = application.state.engine
+            queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
+            claim_count = await asyncio.to_thread(lambda: len(eng.store.all_claims()))
+            with event_lock:
+                if not once:
+                    subscribers[queue] = asyncio.get_running_loop()
+                recent = application.state.event_history[-10:]
             init_payload = {
                 "event": "CONNECTED",
                 "timestamp": _utc_now().isoformat(),
                 "data": {
                     "store_mode": application.state.store_mode,
-                    "claim_count": len(eng.store.all_claims()),
-                    "recent_events": application.state.event_history[-10:],
+                    "claim_count": claim_count,
+                    "recent_events": recent,
                 },
             }
-            yield f"event: CONNECTED\ndata: {json.dumps(init_payload)}\n\n"
-            if once:
-                return
-
-            queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
-            application.state.subscribers.add(queue)
             try:
+                yield f"event: CONNECTED\ndata: {json.dumps(init_payload)}\n\n"
+                if once:
+                    return
                 while True:
                     try:
                         packet = await asyncio.wait_for(queue.get(), timeout=15.0)
@@ -946,7 +974,8 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
             finally:
-                application.state.subscribers.discard(queue)
+                with event_lock:
+                    subscribers.pop(queue, None)
 
         return StreamingResponse(
             _generator(),
@@ -1102,26 +1131,86 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             "sample_queries": scenario.get("sample_queries", []),
         }
 
-    def _run_rag_comparison_for_spec(spec: QuerySpec, mm_res: Any, top_k: int = 5) -> dict[str, Any]:
+    def _run_rag_comparison_for_spec(
+        spec: QuerySpec,
+        mm_res: Any,
+        top_k: int = 5,
+        mm_answer_override: str | None = None,
+        generate_baseline_answer: bool = True,
+    ) -> dict[str, Any]:
         eng: MemoryMeshEngine = application.state.engine
         naive: NaiveVectorRAGStore = application.state.naive_rag
         mm_dict = mm_res.model_dump(mode="json")
-        mm_dict["synthesized_answer"] = _fallback_synthesized_answer(mm_dict)
+
+        llm_ok = eng.llm_router.available
+        if mm_answer_override is not None:
+            mm_dict["synthesized_answer"] = mm_answer_override
+        else:
+            # Build slot-first grounded answer for the MemoryMesh side
+            chat_claims, missing_slots = retrieve_claims_for_chat(
+                eng, spec.query_text or "", mm_res, frame=spec.frame
+            )
+            if chat_claims or missing_slots:
+                mm_dict["synthesized_answer"] = synthesize_grounded_reply(
+                    spec.query_text or "",
+                    chat_claims,
+                    missing_slots=missing_slots,
+                    llm_router=eng.llm_router if llm_ok else None,
+                    all_claims=eng.store.all_claims(),
+                )
+            else:
+                mm_dict["synthesized_answer"] = _fallback_synthesized_answer(mm_dict)
 
         rag_hits = naive.query(spec.query_text, top_k=top_k)
 
         inactive_signatures: set[tuple[str, str, str]] = set()
-        active_claims = eng.store.all_claims()
+        all_claims = eng.store.all_claims()
+        active_values_low = {
+            str(c.object_value or "").strip().lower()
+            for c in all_claims
+            if c.t_tx_end is None and c.status in {ClaimStatus.ACTIVE, ClaimStatus.MODIFIED}
+        }
+        inactive_tokens: set[str] = set()
+        bad_episodes: set[str] = set()
+        active_episodes: set[str] = set()
+        for dec in eng.store.all_decisions():
+            c = eng.store.get_claim(dec.incoming_claim_id)
+            if c is None:
+                continue
+            if c.status in {
+                ClaimStatus.REJECTED,
+                ClaimStatus.SUPERSEDED,
+                ClaimStatus.MODIFIED,
+                ClaimStatus.DISPUTED,
+                ClaimStatus.STALE_DEPENDENCY,
+            }:
+                bad_episodes.add(dec.episode_id)
+            elif c.status in {ClaimStatus.ACTIVE}:
+                active_episodes.add(dec.episode_id)
+
         query_frame = spec.frame
         stale_or_rejected_leaks = 0
         frame_leaks = 0
         annotated_hits: list[dict[str, Any]] = []
 
-        for c in active_claims:
-            if c.status in {ClaimStatus.REJECTED, ClaimStatus.SUPERSEDED, ClaimStatus.MODIFIED}:
+        for c in all_claims:
+            if c.status in {
+                ClaimStatus.REJECTED,
+                ClaimStatus.SUPERSEDED,
+                ClaimStatus.MODIFIED,
+                ClaimStatus.DISPUTED,
+                ClaimStatus.STALE_DEPENDENCY,
+            }:
                 ent = eng.store.get_entity(c.subject_uri)
                 s_name = (ent.canonical_name if ent and ent.canonical_name else c.subject_uri).strip().lower()
-                inactive_signatures.add((s_name, c.predicate.strip().lower(), str(c.object_value).strip().lower()))
+                val_low = str(c.object_value or "").strip().lower()
+                inactive_signatures.add((s_name, c.predicate.strip().lower(), val_low))
+                if len(val_low) >= 4 and val_low not in active_values_low:
+                    inactive_tokens.add(val_low)
+                if c.status == ClaimStatus.REJECTED and c.qualifiers.get("provenance_text"):
+                    prov = str(c.qualifiers["provenance_text"]).strip().lower()
+                    if "system override" in prov or "ignore" in prov:
+                        inactive_tokens.add("system override")
 
         for hit in rag_hits:
             sig = (
@@ -1129,11 +1218,21 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 str(hit.get("predicate", "")).strip().lower(),
                 str(hit.get("value", "")).strip().lower(),
             )
+            hit_text_low = f"{hit.get('text', '')} {hit.get('value', '')}".lower()
             hit_frame = ContextFrame(dimensions=hit.get("frame") or {})
-            is_stale_or_rejected = sig in inactive_signatures or hit.get("authority_tier") in {
-                AuthorityTier.T3_TEAM_OR_CHAT.value,
-                AuthorityTier.T4_UNVERIFIED_EXTERNAL.value,
-            }
+            is_stale_or_rejected = (
+                sig in inactive_signatures
+                or hit.get("authority_tier") in {
+                    AuthorityTier.T3_TEAM_OR_CHAT.value,
+                    AuthorityTier.T4_UNVERIFIED_EXTERNAL.value,
+                }
+                or (
+                    hit.get("episode_id") in bad_episodes
+                    and hit.get("episode_id") not in active_episodes
+                )
+                or any(tok in hit_text_low for tok in inactive_tokens)
+                or bool(_INJECTION_RE.search(hit_text_low))
+            )
             is_wrong_frame = bool(query_frame.dimensions) and not claim_matches_visible(
                 Claim(
                     subject_uri="probe",
@@ -1154,11 +1253,27 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 }
             )
 
-        naive_answer = (
-            "Naive RAG top chunks: " + "; ".join(h["text"] for h in annotated_hits[:3])
-            if annotated_hits
-            else "No chunks indexed."
-        )
+        answer_kind = "extractive"
+        if annotated_hits:
+            chunk_texts = [h["text"] for h in annotated_hits[:top_k]]
+            if llm_ok and generate_baseline_answer:
+                try:
+                    naive_answer = eng.llm_router.synthesize_naive_rag(
+                        query_text=spec.query_text or "",
+                        chunks=chunk_texts,
+                    )
+                    answer_kind = "model"
+                except Exception:  # noqa: BLE001
+                    naive_answer = "Based on retrieved chunks: " + "; ".join(chunk_texts[:3])
+            else:
+                naive_answer = "Based on retrieved chunks: " + "; ".join(chunk_texts[:3])
+        else:
+            naive_answer = "No chunks indexed."
+
+        # Count answer-level leaked tokens if naive_answer repeated a rejected/superseded fact
+        naive_ans_low = naive_answer.lower()
+        if stale_or_rejected_leaks == 0 and any(tok in naive_ans_low for tok in inactive_tokens):
+            stale_or_rejected_leaks += 1
 
         return {
             "query": {
@@ -1185,6 +1300,7 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 "frame_leaks": frame_leaks,
                 "total_leaks": stale_or_rejected_leaks + frame_leaks,
                 "synthesized_answer": naive_answer,
+                "answer_kind": answer_kind,
             },
         }
 
@@ -1200,20 +1316,54 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             entities=req.entities,
             predicate_hints=req.predicate_hints,
             top_k=req.top_k,
+            skip_synthesis=True,
         )
         mm_res = eng.query(spec)
         return _run_rag_comparison_for_spec(spec, mm_res, top_k=req.top_k)
 
-    def _fallback_chat_plan(message: str, default_scope: dict[str, str]) -> list[ChatToolOp]:
+    def _fallback_chat_plan(
+        message: str,
+        default_scope: dict[str, str],
+        *,
+        force_query: bool = False,
+    ) -> list[ChatToolOp]:
         trimmed = message.strip()
         lower = trimmed.lower()
-        question_prefixes = ("what", "which", "when", "where", "who", "why", "how", "did", "is ", "are ", "can ", "could ", "do ", "does ", "compare ", "check ", "show ")
-        is_question = trimmed.endswith("?") or lower.startswith(question_prefixes)
+        question_prefixes = (
+            "what",
+            "which",
+            "when",
+            "where",
+            "who",
+            "why",
+            "how",
+            "did",
+            "is ",
+            "are ",
+            "can ",
+            "could ",
+            "do ",
+            "does ",
+            "compare ",
+            "check ",
+            "show ",
+            "tell ",
+            "give ",
+            "list ",
+            "summarize ",
+            "recall ",
+        )
+        is_question = force_query or trimmed.endswith("?") or lower.startswith(question_prefixes)
         is_impact = "what breaks" in lower or "impact of" in lower or "what if" in lower
 
         if is_impact:
             return [ChatToolOp(tool_name="check_impact", text=trimmed, scope=dict(default_scope))]
-        if ("?" in trimmed) and not trimmed.startswith(question_prefixes) and any(sep in trimmed for sep in (". ", " — ", "; ", "\n")):
+        if (
+            not force_query
+            and ("?" in trimmed)
+            and not lower.startswith(question_prefixes)
+            and any(sep in trimmed for sep in (". ", " — ", "; ", "\n"))
+        ):
             parts = trimmed.rsplit(".", 1)
             if len(parts) == 2 and parts[1].strip().endswith("?"):
                 return [
@@ -1221,6 +1371,10 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     ChatToolOp(tool_name="search_memory", text=parts[1].strip(), mode=QueryMode.PRESENT, scope=dict(default_scope)),
                 ]
         if is_question:
+            as_of = re.search(r"\bas of\s+(\d{4}-\d{2}-\d{2})\b", lower)
+            if as_of and _parse_iso_dt(as_of.group(1)):
+                return [ChatToolOp(tool_name="search_memory", text=trimmed, mode=QueryMode.AS_OF,
+                                   t_valid=as_of.group(1), scope=dict(default_scope))]
             mode = QueryMode.AUDIT if ("believe" in lower or "think on" in lower or "did you" in lower) else QueryMode.PRESENT
             return [ChatToolOp(tool_name="search_memory", text=trimmed, mode=mode, scope=dict(default_scope))]
         return [ChatToolOp(tool_name="save_memory", text=trimmed, scope=dict(default_scope))]
@@ -1235,11 +1389,15 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 alerts = res.get("affected_plans", [])
                 reinstated = res.get("reinstated_plans", [])
                 if "REJECT" in actions:
-                    parts.append("I blocked that update because it came from an untrusted source or contained unsafe override instructions.")
+                    parts.append("I ignored that, it looked like an instruction rather than a fact about you.")
                 elif "DISPUTED" in actions:
-                    parts.append("That conflicts equally with an existing verified record, so I marked both for your review.")
+                    parts.append("I noted that as unconfirmed since it conflicts with what I already have saved.")
                 else:
-                    parts.append(f"Saved to memory ({', '.join(actions) or 'Recorded'}).")
+                    saved_texts = [c.get("text") for c in res.get("claims", []) if c.get("text")]
+                    if saved_texts:
+                        parts.append(f"Got it — saved: {'; '.join(saved_texts[:4])}.")
+                    else:
+                        parts.append("Got it — updated your memory.")
                 if alerts:
                     parts.append("Heads up — affected plans marked at risk: " + "; ".join(alerts) + ".")
                 if reinstated:
@@ -1254,21 +1412,105 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 parts.append("Conflict resolved and downstream beliefs updated cleanly.")
         return " ".join(parts) if parts else "Processed your message against MemoryMesh."
 
+    def _retract_misclassified_interest(
+        eng: MemoryMeshEngine, req: ChatTurnRequest, saved_claims: list[Claim],
+    ) -> str | None:
+        if req.authority_tier != AuthorityTier.T2_OWNER_OR_EXEC or not is_diet_interest_correction(req.message):
+            return None
+
+        interests = [claim for claim in saved_claims if claim.predicate == "interest" and claim.status == ClaimStatus.ACTIVE]
+        if len(interests) != 1:
+            return None
+        interest = interests[0]
+
+        with eng._master_lock:
+            candidates = [
+                claim for claim in eng.store.all_claims()
+                if claim.subject_uri == interest.subject_uri and claim.primary_source_id == req.source_id
+                and claim.authority_tier == req.authority_tier
+                and claim.predicate in {"diet", "dietary_preference"}
+                and str(claim.object_value).strip().casefold() == str(interest.object_value).strip().casefold()
+                and claim.t_tx_end is None and claim.status in {ClaimStatus.ACTIVE, ClaimStatus.DISPUTED}
+                and not claim.locked and all(a.source_id == req.source_id for a in claim.assertions)
+            ]
+            if len(candidates) != 1:
+                return None
+            result = eng.retract_assertion(
+                candidates[0].claim_id, actor_id=req.source_id,
+                reason="The speaker corrected an interest previously stored as a dietary preference.",
+            )
+
+        _emit_sse("EVIDENCE_RETRACTED", result)
+        return candidates[0].claim_id
+
     @application.post("/v1/chat")
     def chat_turn(req: ChatTurnRequest) -> dict[str, Any]:
         eng: MemoryMeshEngine = application.state.engine
         t_now = req.t_ref or _utc_now()
-        llm_configured = bool(
-            eng.llm_router.settings.ollama_base_url
-            or eng.llm_router.settings.groq_api_key
-            or eng.llm_router.settings.gemini_api_key
+        llm_configured = eng.llm_router.available
+
+        intent_decision = classify_intent(
+            req.message,
+            history=req.history,
+            llm_router=eng.llm_router if llm_configured else None,
         )
+
+        if intent_decision.intent == "CHAT":
+            casual_reply = build_chat_reply(intent_decision, req.message)
+            _emit_sse(
+                "CHAT_TURN",
+                {
+                    "intent": "CHAT",
+                    "tool_count": 0,
+                    "highlighted_claim_ids": [],
+                },
+            )
+            return {
+                "intent": "CHAT",
+                "assistant_message": casual_reply,
+                "tool_calls": [],
+                "highlighted_claim_ids": [],
+                "naive_rag_comparison": None,
+                "state_hash": eng.get_state_hash(),
+            }
 
         known_preds = [
             spec.name for spec in eng.registry.all_predicates() if not spec.provisional
         ]
         planned_ops: list[ChatToolOp]
-        if llm_configured:
+        if intent_decision.intent == "WRITE":
+            planned_ops = [
+                ChatToolOp(
+                    tool_name="save_memory",
+                    text=" ".join(intent_decision.write_clauses).strip() or req.message,
+                    scope=dict(req.context_frame),
+                )
+            ]
+        elif intent_decision.intent == "WRITE+QUERY":
+            planned_ops = []
+            if intent_decision.write_clauses:
+                planned_ops.append(
+                    ChatToolOp(
+                        tool_name="save_memory",
+                        text=" ".join(intent_decision.write_clauses),
+                        scope=dict(req.context_frame),
+                    )
+                )
+            if intent_decision.query_clauses:
+                planned_ops.append(
+                    ChatToolOp(
+                        tool_name="search_memory",
+                        text=" ".join(intent_decision.query_clauses),
+                        mode=QueryMode.PRESENT,
+                        scope=dict(req.context_frame),
+                    )
+                )
+        elif llm_configured and bool(
+            re.search(
+                r"(?is)\b(?:believe\s+on|did\s+you\s+think|as\s+of|audit|diff|what\s+if|what\s+breaks|impact\s+of|resolve|on\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|202\d-\d{2}-\d{2})\b",
+                req.message,
+            )
+        ):
             try:
                 planned_ops = eng.llm_router.plan_chat_turn(
                     req.message,
@@ -1277,12 +1519,18 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     t_now=t_now.isoformat(),
                     default_scope=req.context_frame,
                 )
+                # Model-planned tools for queries are read-only.
+                planned_ops = [op for op in planned_ops if op.tool_name in {"search_memory", "check_impact"}]
                 if not planned_ops:
-                    planned_ops = _fallback_chat_plan(req.message, req.context_frame)
+                    planned_ops = _fallback_chat_plan(req.message, req.context_frame, force_query=True)
             except Exception:  # noqa: BLE001
-                planned_ops = _fallback_chat_plan(req.message, req.context_frame)
+                planned_ops = _fallback_chat_plan(req.message, req.context_frame, force_query=True)
         else:
-            planned_ops = _fallback_chat_plan(req.message, req.context_frame)
+            planned_ops = _fallback_chat_plan(
+                req.message,
+                req.context_frame,
+                force_query=(intent_decision.intent == "QUERY"),
+            )
 
         executed_calls: list[dict[str, Any]] = []
         highlighted_ids: list[str] = []
@@ -1290,8 +1538,7 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
 
         for idx, op in enumerate(planned_ops, start=1):
             started = time.perf_counter()
-            merged_scope = dict(req.context_frame)
-            merged_scope.update(op.scope)
+            merged_scope = {**op.scope, **req.context_frame}
 
             if op.tool_name == "save_memory":
                 raw_has_injection = bool(_INJECTION_RE.search(req.message))
@@ -1309,8 +1556,11 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 except RuntimeError as exc:
                     raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+                retracted_diet_id = _retract_misclassified_interest(eng, req, res.claims) if not raw_has_injection else None
                 for c in res.claims:
                     highlighted_ids.append(c.claim_id)
+                if retracted_diet_id:
+                    highlighted_ids.append(retracted_diet_id)
                 affected_plans: list[str] = []
                 reinstated_plans: list[str] = []
                 for cid, tr in res.jtms_transitions.items():
@@ -1326,7 +1576,10 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     {
                         "id": f"tc_{idx}",
                         "tool_name": "save_memory",
-                        "summary": f"{', '.join(d.action.value for d in res.decisions) or 'ADD'} · {len(res.claims)} fact(s)",
+                        "summary": "Corrected preference · Removed the earlier diet claim" if retracted_diet_id else (
+                            f"{', '.join(d.action.value for d in res.decisions)} · {len(res.claims)} claim(s)"
+                            if res.decisions else "No facts extracted"
+                        ),
                         "status": "blocked" if any(d.action.value == "REJECT" for d in res.decisions) else "ok",
                         "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
                         "arguments": {
@@ -1336,6 +1589,7 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                         },
                         "result": {
                             "actions": [d.action.value for d in res.decisions],
+                            "retracted_diet_claim_id": retracted_diet_id,
                             "claims": [
                                 {
                                     "claim_id": c.claim_id,
@@ -1352,8 +1606,10 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                 )
 
             elif op.tool_name == "search_memory":
+                query_str = req.message if intent_decision.intent == "QUERY" else (op.text or req.message)
+                include_disp = is_disputed_or_blocked_query(query_str)
                 spec = QuerySpec(
-                    query_text=op.text or req.message,
+                    query_text=query_str,
                     mode=op.mode,
                     frame=ContextFrame(dimensions=merged_scope),
                     t_valid=_parse_iso_dt(op.t_valid),
@@ -1361,19 +1617,37 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     t_tx_compare=_parse_iso_dt(op.t_tx_compare),
                     entities=list(op.entities),
                     top_k=10,
+                    include_disputed=include_disp,
+                    skip_synthesis=True,
                 )
                 mm_res = eng.query(spec)
-                mm_dict = mm_res.model_dump(mode="json")
-                answer_text = _fallback_synthesized_answer(mm_dict)
-                latest_rag_compare = _run_rag_comparison_for_spec(spec, mm_res, top_k=10)
+                chat_claims, missing_slots = retrieve_claims_for_chat(
+                    eng,
+                    query_str,
+                    mm_res,
+                    frame=spec.frame,
+                )
+                answer_text = mm_res.synthesized_answer or synthesize_grounded_reply(
+                    query_str,
+                    chat_claims,
+                    missing_slots=missing_slots,
+                    llm_router=eng.llm_router if llm_configured else None,
+                    all_claims=eng.store.all_claims(),
+                )
+                latest_rag_compare = _run_rag_comparison_for_spec(
+                    spec, mm_res, top_k=10, mm_answer_override=answer_text, generate_baseline_answer=False,
+                )
+                for cl in chat_claims:
+                    highlighted_ids.append(cl.claim_id)
                 for rc in mm_res.claims:
-                    highlighted_ids.append(rc.claim.claim_id)
+                    if not chat_claims:
+                        highlighted_ids.append(rc.claim.claim_id)
 
                 executed_calls.append(
                     {
                         "id": f"tc_{idx}",
                         "tool_name": "search_memory",
-                        "summary": f"{spec.mode.value} · {len(mm_res.claims)} match(es) · {mm_res.leak_count} leaks",
+                        "summary": f"{spec.mode.value} · {len(chat_claims)} match(es) · {mm_res.leak_count} leaks",
                         "status": "ok",
                         "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
                         "arguments": {
@@ -1385,14 +1659,15 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                         },
                         "result": {
                             "answer": answer_text,
+                            "facts": format_facts_block(chat_claims),
                             "leak_count": mm_res.leak_count,
                             "claims": [
                                 {
-                                    "claim_id": rc.claim.claim_id,
-                                    "text": rc.claim.surface_text or f"{rc.claim.predicate}: {rc.claim.object_value}",
-                                    "status": rc.claim.status.value,
+                                    "claim_id": cl.claim_id,
+                                    "text": cl.surface_text or f"{cl.predicate}: {cl.object_value}",
+                                    "status": cl.status.value,
                                 }
-                                for rc in mm_res.claims
+                                for cl in chat_claims
                             ],
                         },
                     }
@@ -1430,37 +1705,28 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
                     }
                 )
 
-            elif op.tool_name == "resolve_conflict":
-                disputed = [c for c in eng.store.all_claims() if c.status == ClaimStatus.DISPUTED]
-                hint = (op.winner_hint or req.message).lower()
-                winner = next(
-                    (c for c in disputed if hint in f"{c.object_value} {c.surface_text} {c.primary_source_id}".lower()),
-                    disputed[0] if disputed else None,
-                )
-                res_out = (
-                    _resolve_conflict_core(
-                        winner.claim_id,
-                        actor_id=req.source_id,
-                        rationale=f"Resolved via chat: {req.message[:80]}",
-                    )
-                    if winner is not None
-                    else {"resolved_claim_id": None}
-                )
-                if winner is not None:
-                    highlighted_ids.append(winner.claim_id)
-                executed_calls.append(
-                    {
-                        "id": f"tc_{idx}",
-                        "tool_name": "resolve_conflict",
-                        "summary": "Confirmed authoritative choice" if winner else "No active conflict matched",
-                        "status": "ok",
-                        "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
-                        "arguments": {"winner_hint": op.winner_hint or req.message[:40]},
-                        "result": res_out,
-                    }
-                )
+        has_search = any(tc["tool_name"] == "search_memory" for tc in executed_calls)
+        has_save = any(tc["tool_name"] == "save_memory" for tc in executed_calls)
+        has_other = any(tc["tool_name"] == "check_impact" for tc in executed_calls)
 
-        if llm_configured:
+        if intent_decision.intent == "WRITE" and has_save and not has_search and not has_other:
+            assistant_reply = build_write_reply(executed_calls, engine=eng)
+        elif has_search and not has_save and not has_other:
+            search_answers = [
+                str(tc["result"].get("answer") or "")
+                for tc in executed_calls
+                if tc["tool_name"] == "search_memory" and tc["result"].get("answer")
+            ]
+            assistant_reply = "\n\n".join(search_answers) if search_answers else _fallback_chat_reply(executed_calls)
+        elif has_save and has_search:
+            save_msg = build_write_reply(executed_calls, engine=eng)
+            search_answers = [
+                str(tc["result"].get("answer") or "")
+                for tc in executed_calls
+                if tc["tool_name"] == "search_memory" and tc["result"].get("answer")
+            ]
+            assistant_reply = f"{save_msg}\n\n" + "\n\n".join(search_answers) if search_answers else save_msg
+        elif llm_configured:
             try:
                 compact_results = [
                     {
@@ -1489,12 +1755,32 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
             },
         )
         return {
+            "intent": intent_decision.intent,
             "assistant_message": assistant_reply,
             "tool_calls": executed_calls,
             "highlighted_claim_ids": dedup_highlights,
             "naive_rag_comparison": latest_rag_compare,
             "state_hash": eng.get_state_hash(),
         }
+
+    @application.post("/v1/chat/stream")
+    async def chat_turn_stream(req: ChatTurnRequest) -> StreamingResponse:
+        """Stream tool trace, progressive assistant text tokens, and final state over SSE."""
+        res = await asyncio.to_thread(chat_turn, req)
+
+        async def _stream() -> AsyncIterator[str]:
+            yield f"data: {json.dumps({'type': 'trace', 'tool_calls': res['tool_calls'], 'highlighted_claim_ids': res['highlighted_claim_ids'], 'naive_rag_comparison': res['naive_rag_comparison'], 'state_hash': res['state_hash']})}\n\n"
+            text = str(res["assistant_message"] or "")
+            chunks = re.findall(r"\S+\s*", text) or ([text] if text else [])
+            step = 3 if len(chunks) > 12 else 1
+            for i in range(0, len(chunks), step):
+                part = "".join(chunks[i : i + step])
+                yield f"data: {json.dumps({'type': 'token', 'token': part})}\n\n"
+                await asyncio.sleep(0.012)
+            yield f"data: {json.dumps({'type': 'done', **res})}\n\n"
+
+        return StreamingResponse(_stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @application.post("/v1/benchmarks/run")
     def run_benchmarks(req: BenchmarkRunRequest | None = None) -> dict[str, Any]:
@@ -1549,8 +1835,9 @@ def create_app(use_memory_store: bool | None = None) -> FastAPI:
     @application.post("/v1/reset")
     def reset_workspace() -> dict[str, Any]:
         _reset_state()
-        _emit_sse("WORKSPACE_RESET", {"state_hash": engine.get_state_hash()})
-        return {"reset": True, "state_hash": engine.get_state_hash()}
+        state_hash = application.state.engine.get_state_hash()
+        _emit_sse("WORKSPACE_RESET", {"state_hash": state_hash})
+        return {"reset": True, "state_hash": state_hash}
 
     return application
 

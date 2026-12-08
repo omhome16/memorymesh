@@ -209,6 +209,13 @@ class EpistemicRetriever:
             passed.append(claim)
         return passed, leak_count
 
+    def visible_claims(self, spec: QuerySpec, *, now: datetime | None = None) -> tuple[list[Claim], int]:
+        """Fetch and validate the complete temporal and contextual view before ranking."""
+        now = now or _utc_now()
+        t_valid, t_tx, statuses = self._resolve_view_params(spec, now=now)
+        pool = self.store.query_visible(t_valid=t_valid, t_tx=t_tx, frame=spec.frame, statuses=statuses)
+        return self.assert_visible(pool, spec, now=now)
+
     def _current_ledger_root_hash(self) -> str:
         """Return latest SHA-256 audit ledger hash or GENESIS when empty."""
         if self.ledger is not None:
@@ -558,6 +565,8 @@ class EpistemicRetriever:
         spec: QuerySpec,
         visible_claims: Sequence[Claim],
         ref_time: datetime,
+        *,
+        view_now: datetime | None = None,
     ) -> list[RetrievedClaim]:
         """Score, build ProofCertificates, and rank view-filtered claims."""
         if not visible_claims:
@@ -597,7 +606,7 @@ class EpistemicRetriever:
                 spec,
                 debt,
                 source_authorized_override=source_ok,
-                ref_time=ref_time,
+                ref_time=view_now,
             )
             results.append(
                 RetrievedClaim(
@@ -1107,7 +1116,7 @@ class EpistemicRetriever:
         warnings: list[str],
     ) -> str | None:
         """Optionally invoke LLMRouter strictly on assert_visible-verified claims."""
-        if self.llm_router is None or not ranked:
+        if getattr(spec, "skip_synthesis", False) or self.llm_router is None or not ranked:
             return None
         top_ranked = ranked[:5]
         beliefs = [
@@ -1160,7 +1169,7 @@ class EpistemicRetriever:
             visible_claims, leak_count, diff_summary, diff_warnings, diff_text = self._run_diff_mode(spec, now)
             result_warnings.extend(diff_warnings)
             ref_time = _to_utc(spec.t_tx) or now
-            ranked = self._score_visible_claims(spec, visible_claims, ref_time)
+            ranked = self._score_visible_claims(spec, visible_claims, ref_time, view_now=now)
             changed_by_id = {item["new_claim_id"]: item for item in diff_summary.get("changed", [])}
             added_ids = {item["claim_id"] for item in diff_summary.get("added", [])}
             for rc in ranked:
@@ -1177,16 +1186,10 @@ class EpistemicRetriever:
             ranked.sort(key=lambda item: (-item.score, item.claim.claim_id))
             synthesized_answer = diff_text
         else:
-            t_valid, t_tx, allowed_statuses = self._resolve_view_params(spec, now=now)
-            raw_pool = self.store.query_visible(
-                t_valid=t_valid,
-                t_tx=t_tx,
-                frame=spec.frame,
-                statuses=allowed_statuses,
-            )
-            visible_claims, leak_count = self.assert_visible(raw_pool, spec, now=now)
+            t_valid, t_tx, _ = self._resolve_view_params(spec, now=now)
+            visible_claims, leak_count = self.visible_claims(spec, now=now)
             ref_time = t_valid or t_tx
-            ranked = self._score_visible_claims(spec, visible_claims, ref_time)
+            ranked = self._score_visible_claims(spec, visible_claims, ref_time, view_now=now)
 
             if spec.mode == QueryMode.BLAST_RADIUS:
                 ranked, blast_radius, blast_text = self._run_blast_radius(
